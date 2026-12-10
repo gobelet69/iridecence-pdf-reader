@@ -21,7 +21,7 @@ public enum ICloudStatus: UInt8, Sendable, Equatable {
     }
 
     public var isBadgeVisible: Bool {
-        self != .local
+        self != .local && self != .downloadedVerified
     }
 
     public var badgeText: String {
@@ -83,10 +83,15 @@ public struct SystemICloudProviderBackend: ICloudProviderBackend, Sendable {
                 }
                 if dlStatus == .current || dlStatus == .downloaded {
                     if logicalExists {
-                        return (.local, 1.0, nil)
+                        return (values.isUbiquitousItem == true ? .downloadedVerified : .local, 1.0, nil)
                     }
                 }
             }
+        }
+
+        if let values = try? targetInspectionURL.resourceValues(forKeys: [.isUbiquitousItemKey]),
+           values.isUbiquitousItem == true, logicalExists {
+            return (.downloadedVerified, 1.0, nil)
         }
 
         if isPlaceholder || (placeholderExists && !logicalExists) {
@@ -221,6 +226,14 @@ public final class ICloudDownloadManager {
     public func effectiveStatus(for url: URL) -> ICloudStatus {
         let key = ICloudCoordinator.canonicalLogicalKey(for: url)
         if let active = sessions[key] {
+            if active.status == .downloadedVerified {
+                let logical = ICloudCoordinator.logicalURL(for: url)
+                let placeholder = ICloudCoordinator.placeholderURL(for: logical)
+                if !FileManager.default.fileExists(atPath: logical.path),
+                   FileManager.default.fileExists(atPath: placeholder.path) {
+                    return .cloudOnly
+                }
+            }
             return active.status
         }
         return backend.inspectStatus(for: url).status
@@ -455,20 +468,12 @@ public final class WorkspaceNode: NSObject {
         showHiddenFiles: Bool = SettingsManager.shared.showHiddenFiles
     ) -> [WorkspaceNode] {
         let fm = FileManager.default
-        let dirURL = URL(fileURLWithPath: dirPath)
-        guard let contents = try? fm.contentsOfDirectory(
-            at: dirURL,
-            includingPropertiesForKeys: [
-                .isDirectoryKey,
-                .isSymbolicLinkKey,
-                .isUbiquitousItemKey,
-                .ubiquitousItemDownloadingStatusKey,
-                .ubiquitousItemIsDownloadingKey
-            ],
-            options: []
-        ) else {
+        // The URL-based enumerator rejects some symlinked directories on macOS.
+        // Keep the logical path so a linked folder remains inside its workspace.
+        guard let names = try? fm.contentsOfDirectory(atPath: dirPath) else {
             return []
         }
+        let contents = names.map { URL(fileURLWithPath: (dirPath as NSString).appendingPathComponent($0)) }
 
         var nodesByLogicalKey: [String: WorkspaceNode] = [:]
 

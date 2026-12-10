@@ -13,6 +13,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
 
     public private(set) var rootNode: WorkspaceNode?
     public var onSelectPDF: ((URL) -> Void)?
+    public var onOpenFolderAsWorkspace: ((URL) -> Void)?
     public var onRequestICloudDownload: ((URL) -> Void)?
 
     private let hoverCoordinator = HoverCoordinator()
@@ -200,8 +201,12 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         for child in parent.children {
             let key = ICloudCoordinator.canonicalLogicalKey(for: URL(fileURLWithPath: child.path))
             if let session = ICloudDownloadManager.shared.sessions[key] {
-                child.iCloudStatus = session.status
-                if session.status == .downloadedVerified {
+                // A previously downloaded item may have been evicted by iCloud.
+                // Keep the freshly scanned cloud-only state in that case.
+                if session.status != .downloadedVerified || child.iCloudStatus != .cloudOnly {
+                    child.iCloudStatus = session.status
+                }
+                if session.status == .downloadedVerified && child.iCloudStatus != .cloudOnly {
                     child.path = session.logicalURL.path
                 }
             }
@@ -461,7 +466,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
                 spinner.widthAnchor.constraint(equalToConstant: 14.0),
                 spinner.heightAnchor.constraint(equalToConstant: 14.0)
             ])
-        } else if node.iCloudStatus != .local && node.iCloudStatus != .downloadedVerified {
+        } else if node.iCloudStatus.isBadgeVisible {
             let statusIcon = NSImageView()
             statusIcon.translatesAutoresizingMaskIntoConstraints = false
             let (cloudSymbol, tint, tip): (String, NSColor, String) = {
@@ -564,7 +569,13 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         let row = outlineView.clickedRow >= 0 ? outlineView.clickedRow : outlineView.selectedRow
         guard row >= 0, let node = outlineView.item(atRow: row) as? WorkspaceNode else { return }
 
-        if !node.isDirectory {
+        if node.isDirectory {
+            let openWorkspace = NSMenuItem(title: "Open Folder as Workspace", action: #selector(ctxOpenFolderAsWorkspace(_:)), keyEquivalent: "")
+            openWorkspace.target = self
+            openWorkspace.representedObject = node.path
+            menu.addItem(openWorkspace)
+            menu.addItem(.separator())
+        } else {
             if node.iCloudStatus.isReadyToOpen {
                 let openItem = NSMenuItem(title: "Open PDF", action: #selector(ctxOpenPDF(_:)), keyEquivalent: "")
                 openItem.target = self
@@ -593,6 +604,11 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
 
     @objc private func ctxOpenPDF(_ sender: NSMenuItem) {
         activateRow(sender.tag, toggleFolders: false)
+    }
+
+    @objc private func ctxOpenFolderAsWorkspace(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        onOpenFolderAsWorkspace?(URL(fileURLWithPath: path, isDirectory: true))
     }
 
     @objc private func ctxDownloadICloud(_ sender: NSMenuItem) {

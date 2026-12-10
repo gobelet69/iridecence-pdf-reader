@@ -3,6 +3,94 @@ import Foundation
 import PDFKit
 import UniformTypeIdentifiers
 
+private final class ReaderSplitView: NSSplitView {
+    static let grabInset: CGFloat = 16
+    private var widthConstraints: [Int: NSLayoutConstraint] = [:]
+
+    func setSidebarWidthConstraint(_ index: Int, visible: Bool) {
+        widthConstraints[index]?.isActive = visible
+    }
+
+    private func paneFrame(at index: Int) -> NSRect? {
+        guard let controller = delegate as? NSSplitViewController,
+              index >= 0, index < controller.splitViewItems.count else { return nil }
+        let item = controller.splitViewItems[index]
+        guard !item.isCollapsed else { return nil }
+        let pane = item.viewController.view
+        let frame = pane.convert(pane.bounds, to: self)
+        guard frame.width > 1, frame.height > 1 else { return nil }
+        return frame
+    }
+
+    private func dividerHitRect(at index: Int) -> NSRect? {
+        guard (0...1).contains(index), let left = paneFrame(at: index), paneFrame(at: index + 1) != nil else { return nil }
+        let x = left.maxX
+        guard x > UIConstants.sidebarWidthMin - 1, x < bounds.width - UIConstants.sidebarWidthMin + 1 else { return nil }
+        return NSRect(x: x - Self.grabInset, y: bounds.minY, width: dividerThickness + 2 * Self.grabInset, height: bounds.height)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let index = (0...1).first(where: { dividerHitRect(at: $0)?.contains(point) == true }),
+              let window else { super.mouseDown(with: event); return }
+        guard let initialPosition = paneFrame(at: index)?.maxX else { return }
+        guard let controller = delegate as? NSSplitViewController else { return }
+        let targetPane = controller.splitViewItems[index == 0 ? 0 : 2].viewController.view
+        let dragWidth: NSLayoutConstraint
+        if let existing = widthConstraints[index] {
+            dragWidth = existing
+        } else {
+            dragWidth = targetPane.widthAnchor.constraint(equalToConstant: targetPane.bounds.width)
+            dragWidth.priority = .defaultHigh
+            widthConstraints[index] = dragWidth
+        }
+        dragWidth.constant = targetPane.bounds.width
+        dragWidth.isActive = true
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp { break }
+            let current = convert(next.locationInWindow, from: nil)
+            let desired = initialPosition + current.x - point.x
+            let minPosition: CGFloat
+            let maxPosition: CGFloat
+            if index == 0 {
+                minPosition = UIConstants.sidebarWidthMin
+                maxPosition = min(UIConstants.sidebarWidthMax, (paneFrame(at: 1)?.maxX ?? bounds.maxX) - UIConstants.readerCenterMinWidth)
+            } else {
+                minPosition = max((paneFrame(at: 1)?.minX ?? 0) + UIConstants.readerCenterMinWidth, bounds.width - UIConstants.sidebarWidthMax)
+                maxPosition = bounds.width - UIConstants.sidebarWidthMin
+            }
+            guard minPosition <= maxPosition else { continue }
+            let position = min(max(desired, minPosition), maxPosition)
+            dragWidth.constant = index == 0 ? position : bounds.width - position
+            setPosition(position, ofDividerAt: index)
+            layoutSubtreeIfNeeded()
+            window.invalidateCursorRects(for: self)
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        for index in 0...1 {
+            if dividerHitRect(at: index)?.contains(local) == true { return self }
+        }
+        return super.hitTest(point)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        for index in 0...1 {
+            if let rect = dividerHitRect(at: index) { addCursorRect(rect, cursor: .resizeLeftRight) }
+        }
+    }
+}
+
+private final class ReaderSplitViewController: NSSplitViewController {
+    override func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect,
+                   forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
+        super.splitView(splitView, effectiveRect: proposedEffectiveRect, forDrawnRect: drawnRect, ofDividerAt: dividerIndex).union(drawnRect.insetBy(dx: -ReaderSplitView.grabInset, dy: 0))
+    }
+}
+
 /// Main application window supporting physical keycode `Cmd+1..9` tab switching (QWERTY + French AZERTY)
 /// and Finder file/folder drag-and-drop.
 @MainActor
@@ -59,6 +147,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
 
     public private(set) var homeScreenController: HomeScreenController!
     public private(set) var workspaceController: WorkspaceOutlineController!
+    private var paletteWorkspaceFiles: [String] = []
+    private var paletteWorkspaceScanID = UUID()
+    private var paletteWorkspaceRoot: String?
+    private var indexingWorkspaceRoot: String?
+    private var indexingGeneration = UUID()
     public private(set) var pdfOutlineController: PDFOutlineController!
     public private(set) var pdfSearchController: PDFSearchController!
     public private(set) var bookmarksInspectorController: BookmarksInspectorController!
@@ -361,8 +454,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         inspectorSplitItem.minimumThickness = UIConstants.sidebarWidthMin
         inspectorSplitItem.maximumThickness = UIConstants.sidebarWidthMax
         inspectorSplitItem.holdingPriority = NSLayoutConstraint.Priority(250)
+        inspectorSplitItem.isCollapsed = true
 
-        splitViewController = NSSplitViewController()
+        splitViewController = ReaderSplitViewController()
+        let readerSplit = ReaderSplitView()
+        readerSplit.isVertical = true
+        readerSplit.dividerStyle = .thin
+        splitViewController.splitView = readerSplit
         splitViewController.addSplitViewItem(explorerSplitItem)
         splitViewController.addSplitViewItem(readerSplitItem)
         splitViewController.addSplitViewItem(inspectorSplitItem)
@@ -412,6 +510,32 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         workspaceController.onSelectPDF = { [weak self] url in
             self?.openFile(at: url, fromWorkspaceSidebar: true)
         }
+        workspaceController.onOpenFolderAsWorkspace = { [weak self] url in
+            self?.openFolder(at: url)
+        }
+        pdfSearchController.searchRootProvider = { [weak self] scope in
+            guard let self, self.contentMode == .workspace, let root = self.workspaceController.rootNode?.path else { return nil }
+            if scope == 2 { return root }
+            if let node = self.workspaceController.outlineView.item(atRow: self.workspaceController.outlineView.selectedRow) as? WorkspaceNode {
+                return node.isDirectory ? node.path : (node.path as NSString).deletingLastPathComponent
+            }
+            return self.tabManager.activeTab?.workspaceRoot == root
+                ? (self.tabManager.activeTab?.path as NSString?)?.deletingLastPathComponent ?? root : root
+        }
+        pdfSearchController.indexingProvider = { [weak self] in
+            guard let self else { return false }
+            return self.indexingWorkspaceRoot == self.workspaceController.rootNode?.path
+        }
+        pdfSearchController.onOpenSearchResult = { [weak self] path, page in
+            guard let self else { return }
+            let query = self.pdfSearchController.searchField.stringValue
+            self.openFile(at: URL(fileURLWithPath: path), fromWorkspaceSidebar: true)
+            if self.tabManager.activeTab?.path == path, let target = self.pdfView.document?.page(at: page) {
+                self.pdfView.go(to: target)
+            }
+            self.pdfSearchController.performSearch(query)
+            _ = self.pdfSearchController.highlightMatch(query, onPage: page)
+        }
 
         ICloudDownloadManager.shared.onAutoOpenReady = { [weak self] verifiedURL in
             guard let self = self else { return }
@@ -446,8 +570,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         }
 
         commandPaletteController.workspaceFilesProvider = { [weak self] in
-            guard let root = self?.workspaceController.rootNode?.path else { return [] }
-            return WorkspaceNode.collectAllPDFPaths(in: root)
+            self?.paletteWorkspaceFiles ?? []
+        }
+        commandPaletteController.workspaceRootProvider = { [weak self] in
+            guard let self, self.contentMode == .workspace else { return nil }
+            return self.workspaceController.rootNode?.path
         }
         commandPaletteController.recentFilesProvider = {
             UserDefaults.standard.stringArray(forKey: SettingsKeys.recentFiles) ?? []
@@ -467,6 +594,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
 
         SettingsWindowController.shared.onSettingsChanged = { [weak self] in
             self?.applyRuntimeSettings()
+        }
+        SettingsWindowController.shared.onIndexingChanged = { [weak self] in
+            guard let self, self.contentMode == .workspace, let root = self.workspaceController.rootNode?.path else { return }
+            self.beginIndexingWorkspace(rootPath: root)
         }
 
         NotificationCenter.default.addObserver(
@@ -638,10 +769,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         // Check if already open in a tab
         if let existingTabIdx = tabManager.indexOfPath(path) {
             if fromWorkspaceSidebar || contentMode == .workspace {
+                let oldRoot = tabManager.tabs[existingTabIdx].workspaceRoot
                 tabManager.tabs[existingTabIdx].mode = .workspace
-                if tabManager.tabs[existingTabIdx].workspaceRoot == nil {
-                    tabManager.tabs[existingTabIdx].workspaceRoot = workspaceController.rootNode?.path
-                }
+                tabManager.tabs[existingTabIdx].workspaceRoot = workspaceController.rootNode?.path
+                if oldRoot != tabManager.tabs[existingTabIdx].workspaceRoot { saveWorkspaceSession(root: oldRoot) }
             }
             if contentMode == .home {
                 transitionToReaderLayout(mode: tabManager.tabs[existingTabIdx].mode)
@@ -650,6 +781,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             if SettingsManager.shared.autoRevealSidebar {
                 workspaceController.revealFile(atPath: path)
             }
+            saveWorkspaceSession(root: tabManager.activeTab?.workspaceRoot)
             return
         }
 
@@ -664,7 +796,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         let title = url.deletingPathExtension().lastPathComponent
         let wsRoot = workspaceController.rootNode?.path
 
-        if !SettingsManager.shared.openInNewTab && tabManager.tabCount > 0 {
+        if !SettingsManager.shared.openInNewTab && tabManager.tabCount > 0 && pdfView.document === tabManager.activeTab?.document {
             if let active = tabManager.activeTab {
                 saveReadingPosition(for: active.path)
                 active.path = path
@@ -695,6 +827,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         if targetMode == .workspace && SettingsManager.shared.autoRevealSidebar {
             workspaceController.revealFile(atPath: path)
         }
+        saveWorkspaceSession(root: wsRoot)
     }
 
     public func openFolder(at url: URL) {
@@ -704,27 +837,93 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             return
         }
 
+        if contentMode == .workspace { saveWorkspaceSession(root: workspaceController.rootNode?.path) }
         recordRecentWorkspace(url.path)
         workspaceController.loadWorkspace(rootURL: url)
-
-        if SettingsManager.shared.deepWorkspaceSearch {
-            let rootPath = url.path
-            Task.detached(priority: .utility) {
-                WorkspaceIndex.shared.indexWorkspaceDirectory(rootPath)
-            }
-        }
+        refreshPaletteWorkspaceFiles(root: url.path)
+        beginIndexingWorkspace(rootPath: url.path)
 
         transitionToReaderLayout(mode: .workspace)
         setSidebar(explorerSplitItem, collapsed: false)
 
-        // Automatically open the first PDF in the workspace if no document is loaded or if switching workspaces
-        let firstPDF = WorkspaceNode.collectAllPDFPaths(in: url.path, onlyLocallyAvailable: true, maxItems: 1).first
-        if let firstPDF {
-            openFile(at: URL(fileURLWithPath: firstPDF), fromWorkspaceSidebar: true)
-        } else {
-            window.title = url.lastPathComponent
-            window.subtitle = "Empty Workspace"
+        let session = SettingsManager.shared.workspaceSession(root: url.path)
+        let paths = SettingsManager.shared.restoreWorkspaceTabs ? session.paths : []
+        if SettingsManager.shared.restoreWorkspaceDocument {
+            for path in paths {
+                guard tabManager.indexOfPath(path) == nil,
+                      FileManager.default.fileExists(atPath: path),
+                      let doc = PDFDocument(url: URL(fileURLWithPath: path)) else { continue }
+                _ = tabManager.addTab(path: path, title: URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent,
+                                      document: doc, mode: .workspace, workspaceRoot: url.path)
+            }
+            if let active = session.active, FileManager.default.fileExists(atPath: active) {
+                if let index = tabManager.indexOfPath(active) {
+                    switchToTab(at: index)
+                } else {
+                    openFile(at: URL(fileURLWithPath: active), fromWorkspaceSidebar: true)
+                }
+                return
+            }
         }
+        pdfView.document = nil
+        pdfPageThumbnailController.reload(for: nil)
+        pdfOutlineController.loadOutline(from: nil)
+        pdfSearchController.cancelAndReset()
+        tabBarView.isHidden = true
+        tabBarHeightConstraint.constant = 0
+        window.isDocumentEdited = false
+        window.title = url.lastPathComponent
+        window.subtitle = "Workspace"
+    }
+
+    private func beginIndexingWorkspace(rootPath: String) {
+        let generation = UUID()
+        indexingGeneration = generation
+        if SettingsManager.shared.deepWorkspaceSearch {
+            indexingWorkspaceRoot = rootPath
+            Task.detached(priority: .utility) { [weak self] in
+                WorkspaceIndex.shared.indexWorkspaceDirectory(rootPath)
+                await MainActor.run {
+                    guard let self, self.indexingGeneration == generation, self.indexingWorkspaceRoot == rootPath else { return }
+                    self.indexingWorkspaceRoot = nil
+                    if self.workspaceController.rootNode?.path == rootPath,
+                       self.pdfSearchController.scopeControl.indexOfSelectedItem > 0,
+                       !self.pdfSearchController.searchField.stringValue.isEmpty {
+                        self.pdfSearchController.performSearch(self.pdfSearchController.searchField.stringValue)
+                    }
+                }
+            }
+        } else {
+            indexingWorkspaceRoot = nil
+        }
+    }
+
+    private func saveWorkspaceSession(root: String?) {
+        guard let root else { return }
+        let paths = tabManager.tabs.filter { $0.mode == .workspace && $0.workspaceRoot == root }.map(\.path)
+        let active = tabManager.activeTab.flatMap { $0.workspaceRoot == root && pdfView.document === $0.document ? $0.path : nil }
+        let previous = SettingsManager.shared.workspaceSession(root: root)
+        SettingsManager.shared.saveWorkspaceSession(root: root, paths: paths, active: active ?? previous.active)
+    }
+
+    private func refreshPaletteWorkspaceFiles(root: String) {
+        let scanID = UUID()
+        paletteWorkspaceScanID = scanID
+        if paletteWorkspaceRoot != root { paletteWorkspaceFiles = [] }
+        paletteWorkspaceRoot = root
+        let scanRoot = root
+        let includeHidden = SettingsManager.shared.showHiddenFiles
+        Task.detached(priority: .utility) { [weak self] in
+            let files = WorkspaceNode.collectAllPDFPaths(in: scanRoot, showHiddenFiles: includeHidden)
+            await MainActor.run {
+                guard let self, self.paletteWorkspaceScanID == scanID else { return }
+                self.paletteWorkspaceFiles = files
+                if self.commandPaletteController.panel.isVisible {
+                    self.commandPaletteController.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+                }
+            }
+        }
+
     }
 
     private func transitionToReaderLayout(mode: AppContentMode) {
@@ -732,6 +931,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         contentMode = mode
 
         if window.contentViewController !== splitViewController {
+            (splitViewController.splitView as? ReaderSplitView)?.setSidebarWidthConstraint(0, visible: mode == .workspace)
             explorerSplitItem.isCollapsed = mode != .workspace
             splitViewController.view.frame = window.contentView?.bounds ?? .zero
             window.contentViewController = splitViewController
@@ -747,6 +947,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     }
 
     @objc public func showHomeScreen(_ sender: Any?) {
+        if contentMode == .workspace { saveWorkspaceSession(root: workspaceController.rootNode?.path) }
         if let active = tabManager.activeTab {
             saveCurrentTabViewportState(into: active)
         }
@@ -773,6 +974,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             if nextTab.mode == .workspace, let wsRoot = nextTab.workspaceRoot {
                 if workspaceController.rootNode?.path != wsRoot {
                     workspaceController.loadWorkspace(rootURL: URL(fileURLWithPath: wsRoot))
+                    refreshPaletteWorkspaceFiles(root: wsRoot)
+                    beginIndexingWorkspace(rootPath: wsRoot)
                 }
                 setSidebar(explorerSplitItem, collapsed: false)
                 contentMode = .workspace
@@ -781,6 +984,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
                 }
             }
             applyActiveTabToReader(restoreSavedPosition: false)
+            saveWorkspaceSession(root: nextTab.workspaceRoot)
         }
     }
 
@@ -790,6 +994,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         saveReadingPosition(for: closingTab.path)
 
         _ = tabManager.removeTab(at: index, recordClosed: SettingsManager.shared.reopenClosedTabs)
+        saveWorkspaceSession(root: closingTab.workspaceRoot)
         if tabManager.tabCount == 0 {
             pdfView.document = nil
             pdfPageThumbnailController.reload(for: nil)
@@ -801,6 +1006,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             showHomeScreen(nil)
         } else {
             applyActiveTabToReader(restoreSavedPosition: false)
+            saveWorkspaceSession(root: closingTab.workspaceRoot)
         }
     }
 
@@ -814,6 +1020,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         }
         tabManager.activeIndex = 0
         applyActiveTabToReader(restoreSavedPosition: false)
+        saveWorkspaceSession(root: tabManager.activeTab?.workspaceRoot)
     }
 
     public func selectNextTab() {
@@ -1120,12 +1327,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
                 // On a very small display, keep the requested panel and the
                 // document usable by closing the opposite panel first.
                 let other = item === explorerSplitItem ? inspectorSplitItem : explorerSplitItem
+                (splitViewController.splitView as? ReaderSplitView)?.setSidebarWidthConstraint(item === explorerSplitItem ? 1 : 0, visible: false)
                 other?.isCollapsed = true
             }
         }
         // No window animation: the content gives up space, never the desktop.
+        (splitViewController.splitView as? ReaderSplitView)?.setSidebarWidthConstraint(item === explorerSplitItem ? 0 : 1, visible: !collapsed)
         item.isCollapsed = collapsed
         splitViewController.splitView.layoutSubtreeIfNeeded()
+        window.invalidateCursorRects(for: splitViewController.splitView)
         if !collapsed {
             pdfView.autoScales = true
             pdfView.layoutDocumentView()
@@ -1372,6 +1582,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     }
 
     @objc public func quickOpen(_ sender: Any?) {
+        if contentMode == .workspace, let root = workspaceController.rootNode?.path {
+            refreshPaletteWorkspaceFiles(root: root)
+        }
         commandPaletteController.present(prefill: "")
     }
 

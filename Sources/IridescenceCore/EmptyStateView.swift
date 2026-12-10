@@ -42,6 +42,8 @@ public final class EmptyStateView: NSView {
         titleLabel.textColor = .labelColor
         titleLabel.alignment = .center
         titleLabel.maximumNumberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         subtitleLabel.stringValue = subtitle
@@ -51,6 +53,7 @@ public final class EmptyStateView: NSView {
         subtitleLabel.maximumNumberOfLines = 0
         subtitleLabel.lineBreakMode = .byWordWrapping
         subtitleLabel.preferredMaxLayoutWidth = 195.0
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         stack.addArrangedSubview(medallionView)

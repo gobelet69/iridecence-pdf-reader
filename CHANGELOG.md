@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.1.0] - 2026-12-11
+
+### Added
+
+- Restore the last PDF and open tabs per workspace, with separate preferences.
+- Search within the current PDF, folder, or workspace and open matching pages.
+- Open a workspace directly from a folder in the explorer.
+
+### Improved
+
+- Keep the inspector closed on startup and make sidebar resizing easier.
+- Move command-palette file matching off the main thread and refine search and settings layouts.
+- Follow Finder-style iCloud availability indicators and highlight selected search matches.
+
+
 ## [2.0.2] - 2026-11-18
 
 ### Fixed

@@ -219,7 +219,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
         }
     }
 
-    public func search(_ query: String, maxResults: Int = 50) -> [WorkspaceSearchMatch] {
+    public func search(_ query: String, maxResults: Int = 50, within root: String? = nil) -> [WorkspaceSearchMatch] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
@@ -227,6 +227,13 @@ public final class WorkspaceIndex: @unchecked Sendable {
         var matches: [WorkspaceSearchMatch] = []
 
         for doc in docs {
+            if let root {
+                let directory = UIConstants.canonicalPath(root).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let path = UIConstants.canonicalPath(doc.path).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let logicalRoot = URL(fileURLWithPath: root).standardizedFileURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let logicalPath = URL(fileURLWithPath: doc.path).standardizedFileURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                guard directory.isEmpty || path.hasPrefix(directory + "/") || logicalPath.hasPrefix(logicalRoot + "/") else { continue }
+            }
             let fileName = URL(fileURLWithPath: doc.path).lastPathComponent
             for (pageIdx, pageText) in doc.pageTexts.enumerated() {
                 if let range = pageText.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) {

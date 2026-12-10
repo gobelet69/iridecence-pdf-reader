@@ -15,6 +15,9 @@ public enum SettingsKeys {
     public static let autoRevealSidebar = "PrefAutoRevealSidebar"
     public static let showHiddenFiles = "PrefShowHiddenFiles"
     public static let deepWorkspaceSearch = "PrefDeepWorkspaceSearch"
+    public static let restoreWorkspaceDocument = "PrefRestoreWorkspaceDocument"
+    public static let restoreWorkspaceTabs = "PrefRestoreWorkspaceTabs"
+    public static let workspaceSessions = "WorkspaceSessionsV1"
 
     public static let appearanceMode = "PrefAppearanceMode" // 0=System, 1=Light, 2=Dark
     public static let liquidGlass = "PrefLiquidGlass"
@@ -52,6 +55,8 @@ public final class SettingsManager: @unchecked Sendable {
             SettingsKeys.autoRevealSidebar: true,
             SettingsKeys.showHiddenFiles: false,
             SettingsKeys.deepWorkspaceSearch: true,
+            SettingsKeys.restoreWorkspaceDocument: true,
+            SettingsKeys.restoreWorkspaceTabs: true,
             SettingsKeys.appearanceMode: 0,
             SettingsKeys.liquidGlass: true,
             SettingsKeys.autoCopyOcr: true
@@ -82,6 +87,28 @@ public final class SettingsManager: @unchecked Sendable {
     }
 
     // MARK: - Typed Properties
+    public var restoreWorkspaceDocument: Bool {
+        get { bool(forKey: SettingsKeys.restoreWorkspaceDocument) }
+        set { set(newValue, forKey: SettingsKeys.restoreWorkspaceDocument) }
+    }
+    public var restoreWorkspaceTabs: Bool {
+        get { bool(forKey: SettingsKeys.restoreWorkspaceTabs) }
+        set { set(newValue, forKey: SettingsKeys.restoreWorkspaceTabs) }
+    }
+
+    public func saveWorkspaceSession(root: String, paths: [String], active: String?) {
+        var sessions = defaults.dictionary(forKey: SettingsKeys.workspaceSessions) as? [String: [String: Any]] ?? [:]
+        var state: [String: Any] = ["paths": Array(paths.prefix(100))]
+        if let active { state["active"] = active }
+        sessions[root] = state
+        defaults.set(sessions, forKey: SettingsKeys.workspaceSessions)
+    }
+
+    public func workspaceSession(root: String) -> (paths: [String], active: String?) {
+        let sessions = defaults.dictionary(forKey: SettingsKeys.workspaceSessions) as? [String: [String: Any]] ?? [:]
+        let state = sessions[root]
+        return (state?["paths"] as? [String] ?? [], state?["active"] as? String)
+    }
     public var restoreSession: Bool {
         get { bool(forKey: SettingsKeys.restoreSession, default: true) }
         set { set(newValue, forKey: SettingsKeys.restoreSession) }
@@ -164,6 +191,8 @@ public final class SettingsManager: @unchecked Sendable {
         defaults.set(true, forKey: SettingsKeys.autoRevealSidebar)
         defaults.set(false, forKey: SettingsKeys.showHiddenFiles)
         defaults.set(true, forKey: SettingsKeys.deepWorkspaceSearch)
+        defaults.set(true, forKey: SettingsKeys.restoreWorkspaceDocument)
+        defaults.set(true, forKey: SettingsKeys.restoreWorkspaceTabs)
         defaults.set(0, forKey: SettingsKeys.appearanceMode)
         defaults.set(true, forKey: SettingsKeys.liquidGlass)
         defaults.set(true, forKey: SettingsKeys.autoCopyOcr)

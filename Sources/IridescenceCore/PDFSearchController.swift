@@ -3,14 +3,27 @@ import Foundation
 import PDFKit
 
 public final class PDFSearchResultItem: NSObject {
-    public let selection: PDFSelection
+    public let selection: PDFSelection?
+    public let path: String?
     public let pageIndex: Int
     public let snippet: String
+    public let fileName: String?
 
     public init(selection: PDFSelection, pageIndex: Int, snippet: String) {
         self.selection = selection
+        self.path = nil
         self.pageIndex = pageIndex
         self.snippet = snippet
+        self.fileName = nil
+        super.init()
+    }
+
+    public init(match: WorkspaceSearchMatch) {
+        self.selection = nil
+        self.path = match.pdfPath
+        self.pageIndex = match.pageIndex
+        self.snippet = match.snippet
+        self.fileName = match.fileName
         super.init()
     }
 }
@@ -25,6 +38,11 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
 
     public let containerView: NSView
     public let searchField: NSTextField
+    public let scopeControl = NSPopUpButton()
+    public var searchRootProvider: ((Int) -> String?)?
+    public var indexingProvider: (() -> Bool)?
+    public var onOpenSearchResult: ((String, Int) -> Void)?
+    private var searchGeneration = UUID()
     public let statusLabel: NSTextField
     public let outlineView: NSOutlineView
     public let scrollView: NSScrollView
@@ -56,6 +74,10 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         searchField.placeholderString = "Search in document…"
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
+        scopeControl.addItems(withTitles: ["Current PDF", "Current Folder", "Workspace"])
+        scopeControl.target = self
+        scopeControl.action = #selector(scopeChanged(_:))
+        scopeControl.translatesAutoresizingMaskIntoConstraints = false
 
         statusLabel.font = .systemFont(ofSize: 11.0, weight: .medium)
         statusLabel.textColor = .secondaryLabelColor
@@ -70,7 +92,7 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         outlineView.headerView = nil
         outlineView.backgroundColor = .clear
         outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        outlineView.rowHeight = UIConstants.rowHeightStandard
+        outlineView.rowHeight = 42
         outlineView.style = .sourceList
         outlineView.delegate = self
         outlineView.dataSource = self
@@ -100,12 +122,16 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         )
 
         containerView.addSubview(searchField)
+        containerView.addSubview(scopeControl)
         containerView.addSubview(statusLabel)
         containerView.addSubview(scrollView)
         containerView.addSubview(emptyStateView)
 
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 8.0),
+            scopeControl.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 8),
+            scopeControl.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 10),
+            scopeControl.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -10),
+            searchField.topAnchor.constraint(equalTo: scopeControl.bottomAnchor, constant: 6.0),
             searchField.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 10.0),
             searchField.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -10.0),
 
@@ -127,6 +153,7 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     }
 
     public func cancelAndReset() {
+        searchGeneration = UUID()
         if let doc = activeSearchDocument, doc.isFinding {
             doc.cancelFindString()
         }
@@ -154,14 +181,78 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         executeSearch(query)
     }
 
+    @discardableResult
+    public func highlightMatch(_ query: String, onPage pageIndex: Int) -> Bool {
+        guard !query.isEmpty, let pdfView, let page = pdfView.document?.page(at: pageIndex),
+              let text = page.string else { return false }
+        let range = (text as NSString).range(of: query, options: [.caseInsensitive, .diacriticInsensitive])
+        guard range.location != NSNotFound, let selection = page.selection(for: range) else { return false }
+        selection.color = .systemYellow
+        pdfView.highlightedSelections = [selection]
+        pdfView.go(to: selection)
+        pdfView.setCurrentSelection(selection, animate: true)
+        return true
+    }
+
+    private func highlightCurrentPage(_ query: String) {
+        guard !query.isEmpty, let pdfView, let page = pdfView.currentPage, let text = page.string else { return }
+        let value = text as NSString
+        var start = 0
+        var selections: [PDFSelection] = []
+        while start < value.length && selections.count < Self.maxResultsCap {
+            let range = value.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: start, length: value.length - start))
+            guard range.location != NSNotFound, range.length > 0 else { break }
+            if let selection = page.selection(for: range) {
+                selection.color = .systemYellow
+                selections.append(selection)
+            }
+            start = range.location + range.length
+        }
+        pdfView.highlightedSelections = selections
+    }
+
     private func executeSearch(_ rawQuery: String) {
+        let generation = UUID()
+        searchGeneration = generation
         if let prevDoc = activeSearchDocument, prevDoc.isFinding {
             prevDoc.cancelFindString()
         }
+        activeSearchDocument = nil
         hoverCoordinator.clear(in: outlineView)
         results.removeAll()
 
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if scopeControl.indexOfSelectedItem > 0, !trimmed.isEmpty {
+            guard SettingsManager.shared.deepWorkspaceSearch else {
+                statusLabel.stringValue = "Enable workspace indexing in Settings"
+                statusLabel.isHidden = false
+                scrollView.isHidden = true
+                emptyStateView.isHidden = true
+                outlineView.reloadData()
+                return
+            }
+            guard let root = searchRootProvider?(scopeControl.indexOfSelectedItem) else {
+                statusLabel.stringValue = "Open a workspace to search here"
+                statusLabel.isHidden = false
+                outlineView.reloadData()
+                return
+            }
+            pdfView?.highlightedSelections = nil
+            statusLabel.stringValue = "Searching indexed PDFs…"
+            statusLabel.isHidden = false
+            let limit = Self.maxResultsCap
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let matches = WorkspaceIndex.shared.search(trimmed, maxResults: limit, within: root)
+                await MainActor.run {
+                    guard let self, self.searchGeneration == generation else { return }
+                    self.results = matches.map(PDFSearchResultItem.init(match:))
+                    self.outlineView.reloadData()
+                    self.updateVisibilityAfterSearch(isSearchingAsync: false)
+                    self.highlightCurrentPage(trimmed)
+                }
+            }
+            return
+        }
         guard !trimmed.isEmpty, let pdfView, let doc = pdfView.document else {
             pdfView?.highlightedSelections = nil
             outlineView.reloadData()
@@ -258,6 +349,9 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
             statusLabel.stringValue = isSearchingAsync ? "\(count) \(suffix) (searching…)" : "\(count) \(suffix)"
             statusLabel.isHidden = false
         }
+        if scopeControl.indexOfSelectedItem > 0, indexingProvider?() == true {
+            statusLabel.stringValue += " — indexing…"
+        }
     }
 
     // MARK: - PDFDocumentDelegate (Async Search > 500 pages)
@@ -283,7 +377,7 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     nonisolated public func documentDidEndDocumentFind(_ notification: Notification) {
         MainActor.assumeIsolated {
             guard let doc = activeSearchDocument, doc === pdfView?.document else { return }
-            pdfView?.highlightedSelections = results.map(\.selection)
+            pdfView?.highlightedSelections = results.compactMap(\.selection)
             outlineView.reloadData()
             updateVisibilityAfterSearch(isSearchingAsync: false)
         }
@@ -292,6 +386,15 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     // MARK: - NSTextFieldDelegate
 
     public func controlTextDidChange(_ obj: Notification) {
+        executeSearch(searchField.stringValue)
+    }
+
+    @objc private func scopeChanged(_ sender: Any?) {
+        switch scopeControl.indexOfSelectedItem {
+        case 1: searchField.placeholderString = "Search in folder…"
+        case 2: searchField.placeholderString = "Search in workspace…"
+        default: searchField.placeholderString = "Search in document…"
+        }
         executeSearch(searchField.stringValue)
     }
 
@@ -335,6 +438,10 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         false
     }
 
+    public func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        (item as? PDFSearchResultItem)?.fileName == nil ? 30 : 44
+    }
+
     public func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         guard item == nil, index >= 0, index < results.count else { return NSObject() }
         return results[index]
@@ -352,7 +459,7 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let res = item as? PDFSearchResultItem else { return nil }
 
-        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: 34))
+        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: res.fileName == nil ? 30 : 44))
 
         let snippetLabel = NSTextField(labelWithString: res.snippet)
         snippetLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
@@ -373,6 +480,27 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
 
         cell.addSubview(snippetLabel)
         cell.addSubview(pageBadge)
+
+        if let fileName = res.fileName {
+            let fileLabel = NSTextField(labelWithString: fileName)
+            fileLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+            fileLabel.lineBreakMode = .byTruncatingMiddle
+            fileLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            fileLabel.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(fileLabel)
+            snippetLabel.textColor = .secondaryLabelColor
+            NSLayoutConstraint.activate([
+                fileLabel.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+                fileLabel.topAnchor.constraint(equalTo: cell.topAnchor, constant: 3),
+                fileLabel.trailingAnchor.constraint(lessThanOrEqualTo: pageBadge.leadingAnchor, constant: -6),
+                snippetLabel.leadingAnchor.constraint(equalTo: fileLabel.leadingAnchor),
+                snippetLabel.topAnchor.constraint(equalTo: fileLabel.bottomAnchor, constant: 1),
+                snippetLabel.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8),
+                pageBadge.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12),
+                pageBadge.topAnchor.constraint(equalTo: cell.topAnchor, constant: 3)
+            ])
+            return cell
+        }
 
         NSLayoutConstraint.activate([
             snippetLabel.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6.0),
@@ -398,8 +526,10 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     private func jumpToRow(_ row: Int) {
         guard row >= 0, row < results.count, let pdfView else { return }
         let item = results[row]
-        pdfView.go(to: item.selection)
-        pdfView.setCurrentSelection(item.selection, animate: true)
+        if let path = item.path { onOpenSearchResult?(path, item.pageIndex); return }
+        guard let selection = item.selection else { return }
+        pdfView.go(to: selection)
+        pdfView.setCurrentSelection(selection, animate: true)
     }
 
     // MARK: - Hover Tracking

@@ -8,6 +8,133 @@ import XCTest
 @MainActor
 final class IridescenceTests: XCTestCase {
 
+    func testWorkspaceSessionPreferencesAndRoundTrip() {
+        let suite = "reader-session-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.saveWorkspaceSession(root: "/tmp/work", paths: ["/tmp/work/a.pdf", "/tmp/work/b.pdf"], active: "/tmp/work/b.pdf")
+        XCTAssertEqual(settings.workspaceSession(root: "/tmp/work").paths, ["/tmp/work/a.pdf", "/tmp/work/b.pdf"])
+        XCTAssertEqual(settings.workspaceSession(root: "/tmp/work").active, "/tmp/work/b.pdf")
+        XCTAssertTrue(settings.restoreWorkspaceDocument)
+        XCTAssertTrue(settings.restoreWorkspaceTabs)
+        settings.restoreWorkspaceDocument = false
+        settings.restoreWorkspaceTabs = false
+        XCTAssertFalse(settings.restoreWorkspaceDocument)
+        XCTAssertFalse(settings.restoreWorkspaceTabs)
+    }
+
+    func testIndexSearchIsScopedBeforeResultLimit() {
+        let index = WorkspaceIndex()
+        index.upsert(IndexedDocument(path: "/tmp/a/other.pdf", mtime: 0, fileSize: 0, pageTexts: ["needle"]))
+        index.upsert(IndexedDocument(path: "/tmp/b/nested/target.pdf", mtime: 0, fileSize: 0, pageTexts: ["needle"]))
+        XCTAssertEqual(index.search("needle", maxResults: 1, within: "/tmp/b").map(\.pdfPath), ["/tmp/b/nested/target.pdf"])
+        XCTAssertTrue(index.search("needle", within: "/tmp/bogus").isEmpty)
+    }
+
+    func testWorkspaceSearchIncludesLinkedFolderAndHighlightsResult() throws {
+        _ = NSApplication.shared
+        let parent = URL(fileURLWithPath: "/tmp/pdf-search-\(UUID().uuidString)")
+        let workspace = parent.appendingPathComponent("workspace")
+        let external = parent.appendingPathComponent("external")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        try FileManager.default.createSymbolicLink(at: workspace.appendingPathComponent("linked"), withDestinationURL: external)
+        let pdf = external.appendingPathComponent("test.pdf")
+        VisualQAHarness.ensureRichTestPDF(at: pdf.path)
+        let linkedPDF = workspace.appendingPathComponent("linked/test.pdf").path
+        let collected = WorkspaceNode.collectAllPDFPaths(in: workspace.path)
+        XCTAssertTrue(collected.contains(linkedPDF), "Collected: \(collected), expected: \(linkedPDF)")
+        let index = WorkspaceIndex()
+        index.upsert(IndexedDocument(path: linkedPDF, mtime: 0, fileSize: 0, pageTexts: ["cryptanalysis"]))
+        XCTAssertEqual(index.search("cryptanalysis", within: workspace.path).count, 1)
+        let doc = try XCTUnwrap(PDFDocument(url: pdf))
+        let view = PDFView()
+        view.document = doc
+        let controller = PDFSearchController(pdfView: view)
+        XCTAssertTrue(controller.highlightMatch("cryptanalysis", onPage: 0))
+        XCTAssertEqual(view.currentSelection?.string?.lowercased(), "cryptanalysis")
+    }
+
+    func testReopeningWorkspaceRestoresTabsAndCanStartEmpty() throws {
+        _ = NSApplication.shared
+        let settings = SettingsManager.shared
+        let oldDocument = settings.restoreWorkspaceDocument
+        let oldTabs = settings.restoreWorkspaceTabs
+        let oldIndexing = settings.deepWorkspaceSearch
+        let oldRecents = settings.rememberRecents
+        defer { settings.restoreWorkspaceDocument = oldDocument; settings.restoreWorkspaceTabs = oldTabs; settings.deepWorkspaceSearch = oldIndexing; settings.rememberRecents = oldRecents }
+        settings.deepWorkspaceSearch = false
+        settings.rememberRecents = false
+        let root = URL(fileURLWithPath: "/tmp/pdf-session-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        defer {
+            var sessions = UserDefaults.standard.dictionary(forKey: SettingsKeys.workspaceSessions) ?? [:]
+            sessions.removeValue(forKey: root.path)
+            UserDefaults.standard.set(sessions, forKey: SettingsKeys.workspaceSessions)
+        }
+        let first = root.appendingPathComponent("a.pdf")
+        let second = root.appendingPathComponent("b.pdf")
+        VisualQAHarness.ensureRichTestPDF(at: first.path)
+        VisualQAHarness.ensureRichTestPDF(at: second.path)
+        settings.saveWorkspaceSession(root: root.path, paths: [first.path, second.path], active: second.path)
+        settings.restoreWorkspaceDocument = true
+        settings.restoreWorkspaceTabs = true
+        let app = AppDelegate()
+        app.buildMainWindowAndViews()
+        defer { app.window.close() }
+        XCTAssertTrue(app.inspectorSplitItem.isCollapsed)
+        app.openFolder(at: root)
+        XCTAssertEqual(app.tabManager.activeTab?.path, second.path)
+        XCTAssertEqual(app.tabManager.tabs.map(\.path), [first.path, second.path])
+        if let directory = ProcessInfo.processInfo.environment["IRIDESCENCE_SESSION_QA_DIR"] {
+            app.toggleRightSidebar(nil)
+            app.switchSidebarToIndex(2)
+            app.window.makeKeyAndOrderFront(nil)
+            VisualQAHarness.pumpRunLoop(0.2)
+            XCTAssertTrue(VisualQAHarness.captureWindowToPNG(app.window, outPath: "\(directory)/workspace-search.png"))
+        }
+        settings.restoreWorkspaceDocument = false
+        app.openFolder(at: root)
+        XCTAssertNil(app.pdfView.document)
+        XCTAssertFalse(app.explorerSplitItem.isCollapsed)
+        settings.restoreWorkspaceDocument = true
+        settings.restoreWorkspaceTabs = false
+        let fresh = AppDelegate()
+        fresh.buildMainWindowAndViews()
+        defer { fresh.window.close() }
+        fresh.openFolder(at: root)
+        XCTAssertEqual(fresh.tabManager.tabs.map(\.path), [second.path])
+    }
+
+    func testPaletteTypingDoesNotScanWorkspaceOnMainThread() throws {
+        _ = NSApplication.shared
+        let root = URL(fileURLWithPath: "/tmp/pdf-palette-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for i in 0..<1000 {
+            _ = FileManager.default.createFile(atPath: root.appendingPathComponent("document-\(i).pdf").path, contents: Data())
+        }
+        let start = CFAbsoluteTimeGetCurrent()
+        let paths = WorkspaceNode.collectAllPDFPaths(in: root.path)
+        let scanTime = CFAbsoluteTimeGetCurrent() - start
+        let palette = CommandPaletteController()
+        palette.workspaceFilesProvider = { paths }
+        palette.recentFilesProvider = { [] }
+        palette.searchField.stringValue = "document-99"
+        let keyStart = CFAbsoluteTimeGetCurrent()
+        palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        let keyTime = CFAbsoluteTimeGetCurrent() - keyStart
+        print("PALETTE_QA files=\(paths.count) synchronous_scan=\(scanTime) key_handler=\(keyTime)")
+        XCTAssertEqual(paths.count, 1000)
+        XCTAssertLessThan(keyTime, scanTime)
+        let deadline = Date().addingTimeInterval(5)
+        while palette.items.isEmpty && Date() < deadline { VisualQAHarness.pumpRunLoop(0.05) }
+        XCTAssertTrue(palette.items.contains { $0.title == "document-99" })
+    }
+
     func testWorkspaceRowsUseAvailableWidthAfterResizingAndIndentation() throws {
         _ = NSApplication.shared
         let folder = URL(fileURLWithPath: "/tmp/reader-sidebar-\(UUID().uuidString)")
@@ -68,6 +195,63 @@ final class IridescenceTests: XCTestCase {
         }
     }
 
+    func testSidebarDividerDragMovesBothSides() throws {
+        _ = NSApplication.shared
+        let app = AppDelegate()
+        app.buildMainWindowAndViews()
+        defer { app.window.close() }
+        let path = "/tmp/pdf-divider-\(UUID().uuidString).pdf"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        VisualQAHarness.ensureRichTestPDF(at: path)
+        app.openFile(at: URL(fileURLWithPath: path))
+        if app.explorerSplitItem.isCollapsed { app.toggleLeftSidebar(nil) }
+        if app.inspectorSplitItem.isCollapsed { app.toggleRightSidebar(nil) }
+        app.window.makeKeyAndOrderFront(nil)
+        VisualQAHarness.pumpRunLoop(1.0)
+        let windowFrame = app.window.frame
+        let split = app.splitViewController.splitView
+        split.layoutSubtreeIfNeeded()
+        func boundary(_ index: Int) -> CGFloat {
+            let pane = app.splitViewController.splitViewItems[index].viewController.view
+            return pane.convert(pane.bounds, to: split).maxX
+        }
+        let edgePoint = split.convert(NSPoint(x: 20, y: split.bounds.midY), to: split.superview)
+        XCTAssertFalse(split.hitTest(edgePoint) === split, "The workspace's outer edge must stay clickable")
+        func dragDivider(_ index: Int, by delta: CGFloat) throws {
+            let before = boundary(index)
+            let start = split.convert(NSPoint(x: before + 12, y: split.bounds.midY), to: nil)
+            let end = NSPoint(x: start.x + delta, y: start.y)
+            let number = app.window.windowNumber
+            func event(_ type: NSEvent.EventType, _ location: NSPoint) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: number, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            let down = try event(.leftMouseDown, start)
+            let drag = try event(.leftMouseDragged, end)
+            let up = try event(.leftMouseUp, end)
+            NSApp.postEvent(drag, atStart: false)
+            NSApp.postEvent(up, atStart: false)
+            split.mouseDown(with: down)
+            split.layoutSubtreeIfNeeded()
+            let after = boundary(index)
+            XCTAssertGreaterThan(abs(after - before), 10, "Divider \(index) should follow the drag")
+        }
+        try dragDivider(0, by: 35)
+        try dragDivider(0, by: -35)
+        try dragDivider(1, by: -35)
+        try dragDivider(1, by: 35)
+        app.toggleLeftSidebar(nil)
+        app.toggleRightSidebar(nil)
+        VisualQAHarness.pumpRunLoop(0.1)
+        XCTAssertTrue(app.explorerSplitItem.isCollapsed)
+        XCTAssertTrue(app.inspectorSplitItem.isCollapsed)
+        XCTAssertEqual(app.window.frame, windowFrame)
+        XCTAssertFalse(split.hitTest(edgePoint) === split, "Collapsed sidebars must not create invisible resize targets")
+        app.toggleLeftSidebar(nil)
+        app.toggleRightSidebar(nil)
+        XCTAssertFalse(app.explorerSplitItem.isCollapsed)
+        XCTAssertFalse(app.inspectorSplitItem.isCollapsed)
+    }
+
     func testReaderTransitionsAndSidebarsPreserveWindowFrameAndFitPDF() throws {
         _ = NSApplication.shared
         let app = AppDelegate()
@@ -91,6 +275,22 @@ final class IridescenceTests: XCTestCase {
         app.toggleLeftSidebar(nil)
         app.toggleRightSidebar(nil)
         VisualQAHarness.pumpRunLoop(0.4)
+        let split = app.splitViewController.splitView
+        let divider = NSRect(x: 230, y: 0, width: 1, height: 300)
+        let hit = app.splitViewController.splitView(split, effectiveRect: divider, forDrawnRect: divider, ofDividerAt: 0)
+        XCTAssertGreaterThanOrEqual(hit.width, 13, "Divider should offer a wider drag target")
+        split.layoutSubtreeIfNeeded()
+        let leftPane = app.explorerSplitItem.viewController.view
+        let boundary = leftPane.convert(leftPane.bounds, to: split).maxX
+        for offset: CGFloat in [-4, 4] {
+            let point = split.convert(NSPoint(x: boundary + offset, y: split.bounds.midY), to: split.superview)
+            XCTAssertTrue(split.hitTest(point) === split, "Both sides of the divider must receive the mouse")
+        }
+        let inspectorWidth = app.inspectorSplitItem.viewController.view.frame.width
+        app.switchSidebarToIndex(4)
+        app.window.contentView?.layoutSubtreeIfNeeded()
+        VisualQAHarness.pumpRunLoop(0.1)
+        XCTAssertEqual(app.inspectorSplitItem.viewController.view.frame.width, inspectorWidth, accuracy: 1, "Changing inspector section must not change its width")
         XCTAssertEqual(app.window.frame, before)
         XCTAssertFalse(app.explorerSplitItem.isCollapsed)
         XCTAssertFalse(app.inspectorSplitItem.isCollapsed)
@@ -551,10 +751,32 @@ final class IridescenceTests: XCTestCase {
         XCTAssertEqual(ICloudCoordinator.canonicalLogicalKey(for: placeholderURL), ICloudCoordinator.canonicalLogicalKey(for: logicalURL))
 
         XCTAssertTrue(ICloudStatus.cloudOnly.isBadgeVisible)
+        XCTAssertFalse(ICloudStatus.downloadedVerified.isBadgeVisible)
+        XCTAssertFalse(ICloudStatus.local.isBadgeVisible)
+        XCTAssertTrue(ICloudStatus.downloading.isBadgeVisible)
+        XCTAssertTrue(ICloudStatus.failed.isBadgeVisible)
         XCTAssertTrue(ICloudStatus.downloadRequested.isInFlight)
         XCTAssertTrue(ICloudStatus.downloading.isInFlight)
         XCTAssertFalse(ICloudStatus.downloadedVerified.isInFlight)
         XCTAssertFalse(ICloudStatus.local.isInFlight)
+    }
+
+    func testWorkspaceShowsICloudBadgeOnlyWhenNeeded() throws {
+        _ = NSApplication.shared
+        let root = URL(fileURLWithPath: "/tmp/pdf-cloud-badges-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = FileManager.default.createFile(atPath: root.appendingPathComponent(".cloud.pdf.icloud").path, contents: Data())
+        let scanned = WorkspaceNode.scanImmediateChildren(at: root.path)
+        let cloud = try XCTUnwrap(scanned.first)
+        XCTAssertEqual(cloud.iCloudStatus, .cloudOnly)
+        let controller = WorkspaceOutlineController()
+        let cloudCell = try XCTUnwrap(controller.outlineView(controller.outlineView, viewFor: nil, item: cloud))
+        XCTAssertTrue(cloudCell.subviews.contains { $0.toolTip?.contains("iCloud") == true })
+        let downloaded = WorkspaceNode(name: "ready.pdf", path: root.appendingPathComponent("ready.pdf").path, isDirectory: false, iCloudStatus: .downloadedVerified)
+        let downloadedCell = try XCTUnwrap(controller.outlineView(controller.outlineView, viewFor: nil, item: downloaded))
+        XCTAssertFalse(downloadedCell.subviews.contains { $0.toolTip?.contains("iCloud") == true })
+        XCTAssertEqual(downloadedCell.subviews.compactMap { $0 as? NSImageView }.count, 1)
     }
 
     final class MockICloudBackend: ICloudProviderBackend, @unchecked Sendable {

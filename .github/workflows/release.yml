@@ -34,7 +34,7 @@ jobs:
       - name: Validate release version alignment
         run: |
           set -euo pipefail
-          RELEASE_VERSION="2.0.2"
+          RELEASE_VERSION="2.1.0"
           REF_NAME="${{ github.ref_name }}"
           if [[ "$REF_NAME" == v* ]]; then
             TAG_VERSION="${REF_NAME#v}"
@@ -108,15 +108,12 @@ jobs:
           cat << 'EOF' > release_notes.md
           ## Iridescence PDF Reader ${{ github.ref_name }}
 
-          Ultra-fast, 100% native macOS PDF reader built in Swift 6 with AppKit, PDFKit, and Apple Vision OCR.
-
-          ### Highlights
-          - 100% Native Swift architecture with zero third-party dependencies.
-          - Native Liquid Glass appearance with dynamic dark/light mode.
-          - Multi-document tabs with independent zoom, scroll, and annotation tracking.
-          - On-device Apple Vision OCR for scanned document text extraction.
-          - Spotlight-style command palette and fuzzy workspace search.
-          - Native Apple Silicon performance with optimized dyld shared cache utilization.
+          ### What's new
+          - Reopen the last PDF and restore tabs per workspace, with separate preferences.
+          - Search the current PDF, folder, or workspace and open matching pages.
+          - Open a folder as a new workspace from the sidebar.
+          - Resize sidebars more easily and start with the inspector closed.
+          - Improve command-palette responsiveness, search results, and iCloud indicators.
 
           ### Cryptographic Verification
           Verify downloads using the published `SHA256SUMS.txt` manifest.
@@ -129,3 +126,4 @@ jobs:
           body_path: release_notes.md
           files: dist/*
           fail_on_unmatched_files: true
+          draft: true

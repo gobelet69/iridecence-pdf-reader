@@ -76,12 +76,15 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
 
     /// Providers supplied by the main application coordinator
     public var workspaceFilesProvider: (() -> [String])?
+    public var workspaceRootProvider: (() -> String?)?
     public var recentFilesProvider: (() -> [String])?
     public var outlineEntriesProvider: (() -> [(title: String, pageIndex: Int)])?
     public var currentDocumentBookmarksProvider: (() -> [BookmarkEntry])?
     public var onTriggerAction: ((PaletteItemAction) -> Void)?
 
     private let hoverCoordinator = HoverCoordinator()
+    private var queryGeneration = UUID()
+    private var queryTask: Task<Void, Never>?
 
     public override init() {
         self.panel = FloatingPalettePanel()
@@ -250,6 +253,8 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     }
 
     public func dismiss() {
+        queryGeneration = UUID()
+        queryTask?.cancel()
         hoverCoordinator.clear(in: tableView)
         panel.orderOut(nil)
     }
@@ -318,7 +323,7 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
 
     // MARK: - Search & Prefix Routing
 
-    public static func scoreQueryMatch(candidate: String, query: String) -> Int? {
+    nonisolated public static func scoreQueryMatch(candidate: String, query: String) -> Int? {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.isEmpty { return 10 }
         let c = candidate.lowercased()
@@ -349,7 +354,7 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         return nil
     }
 
-    public static func formatPathSubtitle(_ fullPath: String) -> String {
+    nonisolated public static func formatPathSubtitle(_ fullPath: String) -> String {
         var display = fullPath
         if display.hasPrefix("/private/tmp") {
             display = String(display.dropFirst("/private".count))
@@ -365,6 +370,8 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     }
 
     public func updateSearch(_ rawInput: String) {
+        queryGeneration = UUID()
+        queryTask?.cancel()
         hoverCoordinator.clear(in: tableView)
         if searchField.stringValue != rawInput {
             searchField.stringValue = rawInput
@@ -700,7 +707,69 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     // MARK: - NSTextFieldDelegate & Execution
 
     public func controlTextDidChange(_ obj: Notification) {
-        updateSearch(searchField.stringValue)
+        queryTask?.cancel()
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        queryGeneration = UUID()
+        let generation = queryGeneration
+        if query.hasPrefix("//"), let root = workspaceRootProvider?() {
+            let term = String(query.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !term.isEmpty {
+                modePillBadge.stringValue = "WORKSPACE"
+                items = []
+                tableView.reloadData()
+                queryTask = Task.detached(priority: .userInitiated) { [weak self] in
+                    let matches = WorkspaceIndex.shared.search(term, maxResults: 30, within: root)
+                    guard !Task.isCancelled else { return }
+                    let found = matches.map { PaletteItem(title: $0.snippet, subtitle: "\($0.fileName) — Page \($0.pageIndex + 1)", badge: "p.\($0.pageIndex + 1)", iconName: "doc.text.magnifyingglass", action: .openFileAtPage($0.pdfPath, $0.pageIndex), score: 500) }
+                    await MainActor.run {
+                        guard let self, self.queryGeneration == generation else { return }
+                        self.items = found
+                        self.tableView.reloadData()
+                        self.resizePanelForItemCount(found.count)
+                        if !found.isEmpty { self.tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
+                    }
+                }
+                return
+            }
+        }
+        guard !query.isEmpty, !query.hasPrefix(">"), !query.hasPrefix("/"), !query.hasPrefix("@"), !query.hasPrefix("#"), !query.hasPrefix(":"), !query.lowercased().hasPrefix("p:") else {
+            updateSearch(searchField.stringValue)
+            return
+        }
+        modePillBadge.stringValue = "SEARCH"
+        items = []
+        tableView.reloadData()
+        let files = (workspaceFilesProvider?() ?? []) + (recentFilesProvider?() ?? [])
+        let commands = Self.allBuiltInCommands().map { PaletteItem(title: $0.title, subtitle: $0.subtitle, badge: $0.shortcut, iconName: $0.icon, action: .executeCommand($0.commandId)) }
+        queryTask = Task.detached(priority: .userInitiated) { [weak self] in
+            var built: [PaletteItem] = []
+            if let number = Int(query), number >= 1 {
+                built.append(PaletteItem(title: "Go to Page \(number)", subtitle: "Jump directly to page \(number)", badge: "p.\(number)", iconName: "arrow.right.doc.on.clipboard", action: .goToPage(number), score: 950))
+            }
+            var seen = Set<String>()
+            for path in files {
+                if Task.isCancelled { return }
+                guard seen.insert(UIConstants.canonicalPath(path)).inserted else { continue }
+                let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+                if let score = Self.scoreQueryMatch(candidate: name, query: query) {
+                    built.append(PaletteItem(title: name, subtitle: Self.formatPathSubtitle(path), badge: "PDF", action: .openFile(path), score: score))
+                }
+            }
+            for command in commands {
+                if let score = Self.scoreQueryMatch(candidate: command.title, query: query) {
+                    built.append(PaletteItem(title: command.title, subtitle: command.subtitle, badge: command.badge, iconName: command.iconName, action: command.action, score: score - 40))
+                }
+            }
+            built.sort { $0.score > $1.score }
+            let matches = Array(built.prefix(50))
+            await MainActor.run {
+                guard let self, self.queryGeneration == generation else { return }
+                self.items = matches
+                self.tableView.reloadData()
+                self.resizePanelForItemCount(matches.count)
+                if !matches.isEmpty { self.tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
+            }
+        }
     }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

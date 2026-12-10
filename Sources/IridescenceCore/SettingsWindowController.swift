@@ -10,6 +10,7 @@ public final class SettingsWindowController: NSObject {
     public private(set) var window: NSWindow?
     public private(set) var activeTabIndex: Int = 0
     public var onSettingsChanged: (() -> Void)?
+    public var onIndexingChanged: (() -> Void)?
 
     private var tabButtons: [NSButton] = []
     private var tabPanes: [NSView] = []
@@ -28,6 +29,8 @@ public final class SettingsWindowController: NSObject {
     private var chkAutoReveal: NSButton?
     private var chkShowHidden: NSButton?
     private var chkDeepSearch: NSButton?
+    private var chkRestoreWorkspaceDocument: NSButton?
+    private var chkRestoreWorkspaceTabs: NSButton?
 
     private var segAppearance: NSSegmentedControl?
     private var chkLiquidGlass: NSButton?
@@ -53,7 +56,7 @@ public final class SettingsWindowController: NSObject {
     }
 
     private func buildWindow() {
-        let rect = NSRect(x: 0, y: 0, width: 540, height: 420)
+        let rect = NSRect(x: 0, y: 0, width: 600, height: 450)
         let win = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -98,7 +101,9 @@ public final class SettingsWindowController: NSObject {
             btn.font = .systemFont(ofSize: 11.0, weight: .medium)
             if let img = NSImage(systemSymbolName: def.symbol, accessibilityDescription: def.title) {
                 let cfg = NSImage.SymbolConfiguration(pointSize: 16.0, weight: .medium)
-                btn.image = img.withSymbolConfiguration(cfg) ?? img
+                let symbol = img.withSymbolConfiguration(cfg) ?? img
+                symbol.isTemplate = true
+                btn.image = symbol
             }
             btn.wantsLayer = true
             btn.layer?.cornerRadius = 8.0
@@ -141,7 +146,7 @@ public final class SettingsWindowController: NSObject {
             pane.translatesAutoresizingMaskIntoConstraints = false
             contentHost.addSubview(pane)
             NSLayoutConstraint.activate([
-                pane.topAnchor.constraint(equalTo: contentHost.topAnchor, constant: 18.0),
+                pane.topAnchor.constraint(equalTo: contentHost.topAnchor, constant: 24.0),
                 pane.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor, constant: 32.0),
                 pane.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor, constant: -32.0),
                 pane.bottomAnchor.constraint(lessThanOrEqualTo: contentHost.bottomAnchor, constant: -12.0)
@@ -155,7 +160,7 @@ public final class SettingsWindowController: NSObject {
         rootEffect.addSubview(restoreBtn)
 
         NSLayoutConstraint.activate([
-            tabBar.topAnchor.constraint(equalTo: rootEffect.topAnchor, constant: 36.0),
+            tabBar.topAnchor.constraint(equalTo: rootEffect.topAnchor, constant: 40.0),
             tabBar.centerXAnchor.constraint(equalTo: rootEffect.centerXAnchor),
 
             divider.topAnchor.constraint(equalTo: tabBar.bottomAnchor, constant: 10.0),
@@ -190,11 +195,13 @@ public final class SettingsWindowController: NSObject {
         }
         for (i, btn) in tabButtons.enumerated() {
             let selected = (i == clamped)
-            btn.contentTintColor = selected ? .controlAccentColor : .secondaryLabelColor
+            btn.contentTintColor = selected ? .labelColor : .secondaryLabelColor
+            btn.font = .systemFont(ofSize: 11.0, weight: selected ? .semibold : .medium)
             btn.layer?.backgroundColor = selected
-                ? NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor
+                ? NSColor.labelColor.withAlphaComponent(0.09).cgColor
                 : NSColor.clear.cgColor
         }
+        if clamped < tabButtons.count { window?.makeFirstResponder(tabButtons[clamped]) }
     }
 
     @objc private func tabButtonClicked(_ sender: NSButton) {
@@ -240,7 +247,7 @@ public final class SettingsWindowController: NSObject {
         stack.addArrangedSubview(c2)
         stack.addArrangedSubview(c3)
         stack.addArrangedSubview(c4)
-        stack.addArrangedSubview(makeDescriptionLabel("Iridescence preserves your reading position, active tabs, and workspace hierarchy across launches."))
+        stack.addArrangedSubview(makeDescriptionLabel("Workspace reopening and tab restoration can be configured in Workspace."))
         return stack
     }
 
@@ -296,7 +303,11 @@ public final class SettingsWindowController: NSObject {
 
         let c1 = NSButton(checkboxWithTitle: "Automatically reveal active PDF in Workspace sidebar", target: self, action: #selector(settingChanged(_:)))
         let c2 = NSButton(checkboxWithTitle: "Show hidden files and dot-directories in Explorer", target: self, action: #selector(settingChanged(_:)))
-        let c3 = NSButton(checkboxWithTitle: "Enable background full-text workspace indexing (IRIDX1)", target: self, action: #selector(settingChanged(_:)))
+        let c3 = NSButton(checkboxWithTitle: "Index workspace PDFs for text search", target: self, action: #selector(settingChanged(_:)))
+        let c4 = NSButton(checkboxWithTitle: "Reopen the last PDF in each workspace", target: self, action: #selector(settingChanged(_:)))
+        let c5 = NSButton(checkboxWithTitle: "Restore previously open workspace tabs", target: self, action: #selector(settingChanged(_:)))
+        chkRestoreWorkspaceDocument = c4
+        chkRestoreWorkspaceTabs = c5
 
         chkAutoReveal = c1
         chkShowHidden = c2
@@ -305,7 +316,9 @@ public final class SettingsWindowController: NSObject {
         stack.addArrangedSubview(c1)
         stack.addArrangedSubview(c2)
         stack.addArrangedSubview(c3)
-        stack.addArrangedSubview(makeDescriptionLabel("Full-text indexing powers instant // searches across all PDFs in your mounted workspace."))
+        stack.addArrangedSubview(c4)
+        stack.addArrangedSubview(c5)
+        stack.addArrangedSubview(makeDescriptionLabel("Search results appear as PDFs are indexed in the background."))
         return stack
     }
 
@@ -369,6 +382,8 @@ public final class SettingsWindowController: NSObject {
         chkAutoReveal?.state = s.autoRevealSidebar ? .on : .off
         chkShowHidden?.state = s.showHiddenFiles ? .on : .off
         chkDeepSearch?.state = s.deepWorkspaceSearch ? .on : .off
+        chkRestoreWorkspaceDocument?.state = s.restoreWorkspaceDocument ? .on : .off
+        chkRestoreWorkspaceTabs?.state = s.restoreWorkspaceTabs ? .on : .off
 
         segAppearance?.selectedSegment = s.appearanceMode
         chkLiquidGlass?.state = s.liquidGlass ? .on : .off
@@ -377,6 +392,7 @@ public final class SettingsWindowController: NSObject {
 
     @objc private func settingChanged(_ sender: Any?) {
         let s = SettingsManager.shared
+        let previousIndexing = s.deepWorkspaceSearch
         if let c = chkRestoreSession { s.restoreSession = (c.state == .on) }
         if let c = chkRememberRecents { s.rememberRecents = (c.state == .on) }
         if let c = chkReopenClosed { s.reopenClosedTabs = (c.state == .on) }
@@ -390,6 +406,8 @@ public final class SettingsWindowController: NSObject {
         if let c = chkAutoReveal { s.autoRevealSidebar = (c.state == .on) }
         if let c = chkShowHidden { s.showHiddenFiles = (c.state == .on) }
         if let c = chkDeepSearch { s.deepWorkspaceSearch = (c.state == .on) }
+        if let c = chkRestoreWorkspaceDocument { s.restoreWorkspaceDocument = (c.state == .on) }
+        if let c = chkRestoreWorkspaceTabs { s.restoreWorkspaceTabs = (c.state == .on) }
 
         if let seg = segAppearance, seg.selectedSegment >= 0 { s.appearanceMode = seg.selectedSegment }
         if let c = chkLiquidGlass { s.liquidGlass = (c.state == .on) }
@@ -397,6 +415,7 @@ public final class SettingsWindowController: NSObject {
 
         s.applySavedAppearance()
         onSettingsChanged?()
+        if previousIndexing != s.deepWorkspaceSearch { onIndexingChanged?() }
     }
 
     @objc private func restoreDefaultsClicked(_ sender: Any?) {
@@ -410,5 +429,6 @@ public final class SettingsWindowController: NSObject {
         WorkspaceIndex.shared.clear()
         try? FileManager.default.removeItem(at: WorkspaceIndex.defaultCacheURL())
         AppLogger.shared.log(.workspace, "Cleared workspace search index cache")
+        onIndexingChanged?()
     }
 }
