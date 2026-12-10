@@ -115,6 +115,9 @@ jobs:
           - Resize sidebars more easily and start with the inspector closed.
           - Improve command-palette responsiveness, search results, and iCloud indicators.
 
+          ### Installation
+          This release is ad-hoc signed and is not notarized by Apple. macOS Gatekeeper may reject it; review your macOS security settings before opening it.
+
           ### Cryptographic Verification
           Verify downloads using the published `SHA256SUMS.txt` manifest.
           EOF
