@@ -281,7 +281,7 @@ public final class SettingsWindowController: NSObject {
         hlRow.orientation = .horizontal
         hlRow.spacing = 12.0
         hlRow.addArrangedSubview(NSTextField(labelWithString: "Highlight Color:"))
-        let segHL = NSSegmentedControl(labels: ["Yellow", "Green", "Blue", "Pink"], trackingMode: .selectOne, target: self, action: #selector(settingChanged(_:)))
+        let segHL = NSSegmentedControl(labels: ["Yellow", "Green", "Blue", "Pink", "Orange"], trackingMode: .selectOne, target: self, action: #selector(settingChanged(_:)))
         segHighlightColor = segHL
         hlRow.addArrangedSubview(segHL)
         stack.addArrangedSubview(hlRow)

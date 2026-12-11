@@ -11,6 +11,14 @@ private final class ReaderSplitView: NSSplitView {
         widthConstraints[index]?.isActive = visible
     }
 
+    func setInitialSidebarWidth(_ index: Int, pane: NSView, width: CGFloat) {
+        guard widthConstraints[index] == nil else { return }
+        let constraint = pane.widthAnchor.constraint(equalToConstant: width)
+        constraint.priority = .defaultHigh
+        widthConstraints[index] = constraint
+        constraint.isActive = true
+    }
+
     private func paneFrame(at index: Int) -> NSRect? {
         guard let controller = delegate as? NSSplitViewController,
               index >= 0, index < controller.splitViewItems.count else { return nil }
@@ -164,7 +172,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     public private(set) var tabBarHeightConstraint: NSLayoutConstraint!
     public private(set) var rightSegmentedControl: NSSegmentedControl!
     public private(set) var rightSidebarModeLabel: NSTextField!
-    public private(set) var zoomPercentButton: NSButton?
+    private weak var zoomControl: NSSegmentedControl?
+    private weak var inspectorControl: NSButton?
 
     public let tabManager = TabManager()
     public private(set) var contentMode: AppContentMode = .home
@@ -178,12 +187,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     private var forwardHistory: [Int] = []
     private var isNavigatingHistory = false
     private var pendingOpenURLs: [URL] = []
+    private var pendingPDFSaves: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     // Toolbar Item Identifiers
     private static let tbSidebarToggle = NSToolbarItem.Identifier("SidebarToggle")
-    private static let tbHistoryNav = NSToolbarItem.Identifier("HistoryNav")
+    private static let tbPageNav = NSToolbarItem.Identifier("PageNavigation")
+    private static let tbMarkup = NSToolbarItem.Identifier("Markup")
     private static let tbZoomGroup = NSToolbarItem.Identifier("ZoomGroup")
-    private static let tbQuickOpen = NSToolbarItem.Identifier("QuickOpen")
     private static let tbInspectorToggle = NSToolbarItem.Identifier("InspectorToggle")
 
     public override init() {
@@ -246,6 +256,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         false
     }
 
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if waitForPDFSaves(in: tabManager.tabs, then: { [weak self] in
+            guard let self else {
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            sender.reply(toApplicationShouldTerminate: self.confirmDiscardEdits(in: self.tabManager.tabs))
+        }) {
+            return .terminateLater
+        }
+        return confirmDiscardEdits(in: tabManager.tabs) ? .terminateNow : .terminateCancel
+    }
+
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
             window?.makeKeyAndOrderFront(nil)
@@ -285,6 +308,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
 
         // 1. Left Workspace Explorer
         workspaceController = WorkspaceOutlineController()
+        workspaceController.onShowLibrary = { [weak self] in self?.showHomeScreen(nil) }
+        workspaceController.onChooseWorkspace = { [weak self] in self?.openFolder(nil) }
         let leftVC = NSViewController()
         leftVC.view = workspaceController.containerView
         explorerSplitItem = NSSplitViewItem(sidebarWithViewController: leftVC)
@@ -292,9 +317,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         explorerSplitItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
         explorerSplitItem.minimumThickness = UIConstants.sidebarWidthMin
         explorerSplitItem.maximumThickness = UIConstants.sidebarWidthMax
+        explorerSplitItem.preferredThicknessFraction = 0.21
+        explorerSplitItem.automaticMaximumThickness = UIConstants.sidebarWidthDefault
         explorerSplitItem.holdingPriority = NSLayoutConstraint.Priority(251)
 
-        // 2. Center PDF Reader + Liquid Glass Tab Bar
+        // 2. Document tabs and opaque PDFKit canvas
         let centerEffect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 780, height: 740))
         centerEffect.material = .underWindowBackground
         centerEffect.blendingMode = .behindWindow
@@ -308,20 +335,31 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         pdfView.autoScales = true
         pdfView.displayMode = .singlePageContinuous
         pdfView.displaysPageBreaks = true
-        pdfView.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.35)
+        pdfView.backgroundColor = ReaderAppearance.canvas
+        pdfView.pageBreakMargins = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
         pdfView.translatesAutoresizingMaskIntoConstraints = false
 
+        let pageInset = NSBox()
+        pageInset.boxType = .custom
+        pageInset.borderWidth = 0
+        pageInset.fillColor = ReaderAppearance.canvas
+        pageInset.translatesAutoresizingMaskIntoConstraints = false
         centerEffect.addSubview(tabBarView)
+        centerEffect.addSubview(pageInset)
         centerEffect.addSubview(pdfView)
 
         tabBarHeightConstraint = tabBarView.heightAnchor.constraint(equalToConstant: 0.0)
         NSLayoutConstraint.activate([
-            tabBarView.topAnchor.constraint(equalTo: centerEffect.topAnchor, constant: 52.0),
+            tabBarView.topAnchor.constraint(equalTo: centerEffect.safeAreaLayoutGuide.topAnchor),
             tabBarView.leadingAnchor.constraint(equalTo: centerEffect.leadingAnchor),
             tabBarView.trailingAnchor.constraint(equalTo: centerEffect.trailingAnchor),
             tabBarHeightConstraint,
 
-            pdfView.topAnchor.constraint(equalTo: tabBarView.bottomAnchor),
+            pageInset.topAnchor.constraint(equalTo: tabBarView.bottomAnchor),
+            pageInset.leadingAnchor.constraint(equalTo: centerEffect.leadingAnchor),
+            pageInset.trailingAnchor.constraint(equalTo: centerEffect.trailingAnchor),
+            pageInset.heightAnchor.constraint(equalToConstant: 24),
+            pdfView.topAnchor.constraint(equalTo: pageInset.bottomAnchor),
             pdfView.leadingAnchor.constraint(equalTo: centerEffect.leadingAnchor),
             pdfView.trailingAnchor.constraint(equalTo: centerEffect.trailingAnchor),
             pdfView.bottomAnchor.constraint(equalTo: centerEffect.bottomAnchor)
@@ -346,6 +384,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         rightSegmentedControl = NSSegmentedControl()
         rightSegmentedControl.segmentCount = 5
         rightSegmentedControl.trackingMode = .selectOne
+        rightSegmentedControl.segmentStyle = .rounded
+        rightSegmentedControl.segmentDistribution = .fillEqually
+        rightSegmentedControl.setAccessibilityLabel("Document Inspector")
         rightSegmentedControl.target = self
         rightSegmentedControl.action = #selector(switchSidebar(_:))
         rightSegmentedControl.translatesAutoresizingMaskIntoConstraints = false
@@ -355,7 +396,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             ("list.bullet.indent", "Outline"),
             ("magnifyingglass", "Search"),
             ("bookmark", "Bookmarks"),
-            ("highlighter", "Annotations")
+            ("note.text", "Annotations")
         ]
         let symConfig = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .regular, scale: .medium)
         for (i, def) in segDefs.enumerated() {
@@ -366,18 +407,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         }
 
         rightSidebarModeLabel = NSTextField(labelWithString: "Pages")
-        rightSidebarModeLabel.font = .systemFont(ofSize: 10.0, weight: .semibold)
-        rightSidebarModeLabel.textColor = .secondaryLabelColor
+        rightSidebarModeLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        rightSidebarModeLabel.textColor = .labelColor
         rightSidebarModeLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let segHeaderWrapper = NSView(frame: NSRect(x: 0, y: 0, width: 230, height: 58))
         segHeaderWrapper.translatesAutoresizingMaskIntoConstraints = false
         segHeaderWrapper.addSubview(rightSegmentedControl)
-        segHeaderWrapper.addSubview(rightSidebarModeLabel)
 
-        let rightSeparator = NSView()
-        rightSeparator.wantsLayer = true
-        rightSeparator.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        let rightSeparator = NSBox()
+        rightSeparator.boxType = .separator
         rightSeparator.translatesAutoresizingMaskIntoConstraints = false
 
         let contentWrapper = NSView()
@@ -405,27 +444,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         rightContainer.addSubview(segHeaderWrapper)
         rightContainer.addSubview(rightSeparator)
         rightContainer.addSubview(contentWrapper)
+        rightContainer.addSubview(rightSidebarModeLabel)
 
         NSLayoutConstraint.activate([
-            rightSegmentedControl.topAnchor.constraint(equalTo: segHeaderWrapper.topAnchor, constant: 8.0),
+            rightSegmentedControl.centerYAnchor.constraint(equalTo: segHeaderWrapper.centerYAnchor),
             rightSegmentedControl.leadingAnchor.constraint(equalTo: segHeaderWrapper.leadingAnchor, constant: 10.0),
             rightSegmentedControl.trailingAnchor.constraint(equalTo: segHeaderWrapper.trailingAnchor, constant: -10.0),
 
-            rightSidebarModeLabel.topAnchor.constraint(equalTo: rightSegmentedControl.bottomAnchor, constant: 5.0),
-            rightSidebarModeLabel.leadingAnchor.constraint(equalTo: segHeaderWrapper.leadingAnchor, constant: 14.0),
-            rightSidebarModeLabel.trailingAnchor.constraint(equalTo: segHeaderWrapper.trailingAnchor, constant: -14.0),
+            rightSidebarModeLabel.topAnchor.constraint(equalTo: rightSeparator.bottomAnchor, constant: 12),
+            rightSidebarModeLabel.leadingAnchor.constraint(equalTo: rightContainer.leadingAnchor, constant: 12),
+            rightSidebarModeLabel.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor, constant: -12),
 
             segHeaderWrapper.topAnchor.constraint(equalTo: rightContainer.topAnchor),
             segHeaderWrapper.leadingAnchor.constraint(equalTo: rightContainer.leadingAnchor),
             segHeaderWrapper.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
-            segHeaderWrapper.heightAnchor.constraint(equalToConstant: 58.0),
+            segHeaderWrapper.heightAnchor.constraint(equalToConstant: 44),
 
             rightSeparator.topAnchor.constraint(equalTo: segHeaderWrapper.bottomAnchor),
             rightSeparator.leadingAnchor.constraint(equalTo: rightContainer.leadingAnchor),
             rightSeparator.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
             rightSeparator.heightAnchor.constraint(equalToConstant: 1.0),
 
-            contentWrapper.topAnchor.constraint(equalTo: rightSeparator.bottomAnchor),
+            contentWrapper.topAnchor.constraint(equalTo: rightSidebarModeLabel.bottomAnchor, constant: 8),
             contentWrapper.leadingAnchor.constraint(equalTo: rightContainer.leadingAnchor),
             contentWrapper.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
             contentWrapper.bottomAnchor.constraint(equalTo: rightContainer.bottomAnchor)
@@ -437,10 +477,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         rightEffect.state = .followsWindowActiveState
         rightEffect.autoresizingMask = [.width, .height]
 
+        ReaderAppearance.applyPanelBackground(to: rightContainer, color: ReaderAppearance.inspector)
         rightEffect.addSubview(rightContainer)
 
         NSLayoutConstraint.activate([
-            rightContainer.topAnchor.constraint(equalTo: rightEffect.topAnchor, constant: 52.0),
+            rightContainer.topAnchor.constraint(equalTo: rightEffect.topAnchor),
             rightContainer.leadingAnchor.constraint(equalTo: rightEffect.leadingAnchor),
             rightContainer.trailingAnchor.constraint(equalTo: rightEffect.trailingAnchor),
             rightContainer.bottomAnchor.constraint(equalTo: rightEffect.bottomAnchor)
@@ -453,6 +494,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         inspectorSplitItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
         inspectorSplitItem.minimumThickness = UIConstants.sidebarWidthMin
         inspectorSplitItem.maximumThickness = UIConstants.sidebarWidthMax
+        inspectorSplitItem.preferredThicknessFraction = 0.24
+        inspectorSplitItem.automaticMaximumThickness = UIConstants.inspectorWidthDefault
         inspectorSplitItem.holdingPriority = NSLayoutConstraint.Priority(250)
         inspectorSplitItem.isCollapsed = true
 
@@ -617,25 +660,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     // MARK: - Unified NSToolbarDelegate
 
     public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [
-            Self.tbSidebarToggle,
-            Self.tbHistoryNav,
-            .flexibleSpace,
-            Self.tbZoomGroup,
-            Self.tbQuickOpen,
-            Self.tbInspectorToggle
-        ]
+        toolbarDefaultItemIdentifiers(toolbar)
     }
 
     public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [
-            Self.tbSidebarToggle,
-            Self.tbHistoryNav,
-            .flexibleSpace,
-            Self.tbZoomGroup,
-            Self.tbQuickOpen,
-            Self.tbInspectorToggle
-        ]
+        [.sidebarTrackingSeparator, Self.tbSidebarToggle, .flexibleSpace,
+         Self.tbPageNav, Self.tbZoomGroup, Self.tbMarkup, Self.tbInspectorToggle,
+         .inspectorTrackingSeparator]
     }
 
     public func toolbar(
@@ -645,86 +676,104 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     ) -> NSToolbarItem? {
         switch itemIdentifier {
         case Self.tbSidebarToggle:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Sidebar"
-            item.toolTip = "Toggle Left Sidebar (⌘B)"
-            let btn = NSButton(title: "", target: self, action: #selector(toggleLeftSidebar(_:)))
-            btn.bezelStyle = .texturedRounded
-            btn.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Sidebar")
-            item.view = btn
-            return item
+            return toolbarButton(itemIdentifier, "Sidebar", "sidebar.left", "Toggle Left Sidebar (⌘B)",
+                                 #selector(toggleLeftSidebar(_:)))
 
-        case Self.tbHistoryNav:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "History"
-            item.toolTip = "Navigate Back / Forward"
-            let seg = NSSegmentedControl()
-            seg.segmentCount = 2
-            seg.trackingMode = .momentary
-            seg.segmentStyle = .separated
-            if let bImg = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back") {
-                seg.setImage(bImg, forSegment: 0)
-            }
-            if let fImg = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Forward") {
-                seg.setImage(fImg, forSegment: 1)
-            }
-            seg.setWidth(28, forSegment: 0)
-            seg.setWidth(28, forSegment: 1)
-            seg.target = self
-            seg.action = #selector(historySegmentClicked(_:))
-            item.view = seg
+        case Self.tbPageNav:
+            let images = [
+                NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Previous Page") ?? NSImage(),
+                NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Next Page") ?? NSImage()
+            ]
+            let item = NSToolbarItemGroup(itemIdentifier: itemIdentifier, images: images, selectionMode: .momentary,
+                                          labels: ["Previous Page", "Next Page"], target: self,
+                                          action: #selector(pageToolbarClicked(_:)))
+            item.label = "Page Navigation"
             return item
 
         case Self.tbZoomGroup:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Zoom"
-            item.toolTip = "Zoom Out / Reset / Zoom In"
-
-            let container = NSStackView()
-            container.orientation = .horizontal
-            container.spacing = 2.0
-
-            let outBtn = NSButton(title: "", target: self, action: #selector(zoomOut(_:)))
-            outBtn.bezelStyle = .texturedRounded
-            outBtn.image = NSImage(systemSymbolName: "minus.magnifyingglass", accessibilityDescription: "Zoom Out")
-
-            let pctBtn = NSButton(title: "100%", target: self, action: #selector(zoomActualSize(_:)))
-            pctBtn.bezelStyle = .texturedRounded
-            pctBtn.font = .monospacedDigitSystemFont(ofSize: 11.0, weight: .medium)
-            self.zoomPercentButton = pctBtn
-
-            let inBtn = NSButton(title: "", target: self, action: #selector(zoomIn(_:)))
-            inBtn.bezelStyle = .texturedRounded
-            inBtn.image = NSImage(systemSymbolName: "plus.magnifyingglass", accessibilityDescription: "Zoom In")
-
-            container.addArrangedSubview(outBtn)
-            container.addArrangedSubview(pctBtn)
-            container.addArrangedSubview(inBtn)
-            item.view = container
+            let control = NSSegmentedControl(labels: ["", "100%", ""], trackingMode: .momentary,
+                                             target: self, action: #selector(zoomToolbarClicked(_:)))
+            control.segmentStyle = .rounded
+            control.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            control.setImage(NSImage(systemSymbolName: "minus", accessibilityDescription: "Zoom Out"), forSegment: 0)
+            control.setImage(NSImage(systemSymbolName: "plus", accessibilityDescription: "Zoom In"), forSegment: 2)
+            for (index, label) in ["Zoom Out", "Actual Size", "Zoom In"].enumerated() {
+                control.setToolTip(label, forSegment: index)
+                control.setWidth(index == 1 ? 46 : 26, forSegment: index)
+            }
+            item.view = control
+            zoomControl = control
             return item
 
-        case Self.tbQuickOpen:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Command Palette"
-            item.toolTip = "Quick Open & Command Palette (⌘P)"
-            let btn = NSButton(title: "", target: self, action: #selector(quickOpen(_:)))
-            btn.bezelStyle = .texturedRounded
-            btn.image = NSImage(systemSymbolName: "command", accessibilityDescription: "Command Palette")
-            item.view = btn
+        case Self.tbMarkup:
+            let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Markup"
+            item.toolTip = "Markup and Bookmarks"
+            item.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: "Markup")
+            item.isBordered = true
+            let menu = NSMenu(title: "Markup")
+            for (title, action) in [
+                ("Highlight Selection", #selector(highlightSelection(_:))),
+                ("Underline Selection", #selector(underlineSelection(_:))),
+                ("Strike Out Selection", #selector(strikeoutSelection(_:))),
+                ("Add Note", #selector(addNoteToSelection(_:))),
+                ("Toggle Bookmark", #selector(toggleBookmark(_:)))
+            ] {
+                let menuItem = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+                menuItem.target = self
+            }
+            item.menu = menu
             return item
 
         case Self.tbInspectorToggle:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Inspector"
             item.toolTip = "Toggle Right Inspector (⌥⌘B)"
-            let btn = NSButton(title: "", target: self, action: #selector(toggleRightSidebar(_:)))
-            btn.bezelStyle = .texturedRounded
-            btn.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: "Inspector")
-            item.view = btn
+            let control = NSButton(image: NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: "Inspector")
+                                   ?? NSImage(), target: self, action: #selector(toggleRightSidebar(_:)))
+            control.setButtonType(.pushOnPushOff)
+            control.bezelStyle = .toolbar
+            control.bezelColor = ReaderAppearance.petroleum
+            control.toolTip = item.toolTip
+            control.setAccessibilityLabel(item.label)
+            control.state = inspectorSplitItem?.isCollapsed == false ? .on : .off
+            inspectorControl = control
+            item.view = control
             return item
 
         default:
             return nil
+        }
+    }
+
+    private func toolbarButton(_ identifier: NSToolbarItem.Identifier, _ title: String, _ symbol: String,
+                               _ help: String, _ action: Selector) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = title
+        item.toolTip = help
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        item.target = self
+        item.action = action
+        item.isBordered = true
+        return item
+    }
+
+    @objc private func pageToolbarClicked(_ sender: NSToolbarItemGroup) {
+        switch sender.selectedIndex {
+        case 0: pdfView.goToPreviousPage(sender)
+        case 1: pdfView.goToNextPage(sender)
+        default: break
+        }
+    }
+
+    @objc private func zoomToolbarClicked(_ sender: NSSegmentedControl) {
+        switch sender.selectedSegment {
+        case 0: zoomOut(sender)
+        case 1: zoomActualSize(sender)
+        case 2: zoomIn(sender)
+        default: break
         }
     }
 
@@ -796,7 +845,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         let title = url.deletingPathExtension().lastPathComponent
         let wsRoot = workspaceController.rootNode?.path
 
-        if !SettingsManager.shared.openInNewTab && tabManager.tabCount > 0 && pdfView.document === tabManager.activeTab?.document {
+        if !SettingsManager.shared.openInNewTab,
+           tabManager.activeTab?.isEdited == false,
+           pdfView.document === tabManager.activeTab?.document {
             if let active = tabManager.activeTab {
                 saveReadingPosition(for: active.path)
                 active.path = path
@@ -807,6 +858,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
                 active.mode = targetMode
                 active.workspaceRoot = wsRoot
                 active.lastKnownMtime = TabManager.fileMtime(forPath: path)
+                active.fileRevision = PDFFileRevision.read(at: resolvedURL.resolvingSymlinksInPath())
             }
         } else {
             if let active = tabManager.activeTab {
@@ -887,7 +939,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
                     guard let self, self.indexingGeneration == generation, self.indexingWorkspaceRoot == rootPath else { return }
                     self.indexingWorkspaceRoot = nil
                     if self.workspaceController.rootNode?.path == rootPath,
-                       self.pdfSearchController.scopeControl.indexOfSelectedItem > 0,
+                       self.pdfSearchController.searchScope > 0,
                        !self.pdfSearchController.searchField.stringValue.isEmpty {
                         self.pdfSearchController.performSearch(self.pdfSearchController.searchField.stringValue)
                     }
@@ -944,6 +996,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         // window's fitting size. Retain the frame the person chose.
         window.setFrame(frame, display: true)
         updateSidebarWidthLimits()
+        if mode == .workspace, let split = splitViewController.splitView as? ReaderSplitView {
+            split.setInitialSidebarWidth(0, pane: explorerSplitItem.viewController.view, width: initialSidebarWidth(for: explorerSplitItem))
+        }
     }
 
     @objc public func showHomeScreen(_ sender: Any?) {
@@ -991,6 +1046,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     public func closeTab(at index: Int) {
         guard index >= 0, index < tabManager.tabCount else { return }
         let closingTab = tabManager.tabs[index]
+        if waitForPDFSaves(in: [closingTab], then: { [weak self] in
+            guard let self, !closingTab.isEdited,
+                  let remainingIndex = self.tabManager.tabs.firstIndex(where: { $0 === closingTab }) else { return }
+            self.closeTab(at: remainingIndex)
+        }) { return }
+        guard confirmDiscardEdits(in: [closingTab]) else { return }
         saveReadingPosition(for: closingTab.path)
 
         _ = tabManager.removeTab(at: index, recordClosed: SettingsManager.shared.reopenClosedTabs)
@@ -1012,7 +1073,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
 
     public func closeOtherTabs(keeping index: Int) {
         guard index >= 0, index < tabManager.tabCount else { return }
-        let targetPath = tabManager.tabs[index].path
+        let kept = tabManager.tabs[index]
+        let closing = tabManager.tabs.filter { $0 !== kept }
+        if waitForPDFSaves(in: closing, then: { [weak self] in
+            guard let self, closing.allSatisfy({ !$0.isEdited }),
+                  let remainingIndex = self.tabManager.tabs.firstIndex(where: { $0 === kept }) else { return }
+            self.closeOtherTabs(keeping: remainingIndex)
+        }) { return }
+        guard confirmDiscardEdits(in: closing) else { return }
+        let targetPath = kept.path
         for i in (0..<tabManager.tabCount).reversed() {
             if tabManager.tabs[i].path != targetPath {
                 _ = tabManager.removeTab(at: i, recordClosed: true)
@@ -1076,6 +1145,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         isDocumentEdited = active.isEdited
         window.isDocumentEdited = active.isEdited
 
+        workspaceController.markActiveDocument(atPath: active.mode == .workspace ? active.path : nil)
         pdfOutlineController.loadOutline(from: active.document)
         bookmarksInspectorController.reload(forPath: active.path)
         pdfPageThumbnailController.reload(for: active.document, documentPath: active.path)
@@ -1092,9 +1162,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     }
 
     public func markDocumentEdited(_ edited: Bool) {
-        isDocumentEdited = edited
-        window?.isDocumentEdited = edited
-        tabManager.activeTab?.isEdited = edited
+        guard let tab = tabManager.activeTab else { return }
+        tab.isEdited = edited
+        updateEditedState()
+        if edited {
+            tab.editGeneration &+= 1
+            if !AnnotationsManager.isMasterProtectedPath(tab.path) {
+                queuePDFSave(for: tab)
+            }
+        }
+    }
+
+    private func updateEditedState() {
+        isDocumentEdited = tabManager.activeTab?.isEdited ?? false
+        window?.isDocumentEdited = isDocumentEdited
         tabBarView?.rebuild(from: tabManager)
         updateWindowTitleAndToolbar()
     }
@@ -1194,14 +1275,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     private func updateWindowTitleAndToolbar() {
         guard contentMode != .home else { return }
         if let active = tabManager.activeTab, let doc = pdfView.document {
-            let prefix = active.isEdited ? "● " : ""
-            window.title = "\(prefix)\(active.title)"
+            window.title = active.title
             let curPageIdx = pdfView.currentPage.map { doc.index(for: $0) } ?? 0
             let safeIdx = (curPageIdx == NSNotFound || curPageIdx < 0) ? 0 : curPageIdx
             window.subtitle = "Page \(safeIdx + 1) of \(doc.pageCount)"
         }
         let pct = Int((pdfView.scaleFactor * 100.0).rounded())
-        zoomPercentButton?.title = "\(min(max(pct, 10), 800))%"
+        zoomControl?.setLabel("\(min(max(pct, 10), 800))%", forSegment: 1)
     }
 
     private func saveReadingPosition(for rawPath: String) {
@@ -1271,6 +1351,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             active.lastKnownMtime = currentMtime
             if let reloaded = PDFDocument(url: URL(fileURLWithPath: active.path)) {
                 let savedPage = active.pageIndex
+                active.fileRevision = PDFFileRevision.read(at: URL(fileURLWithPath: active.path).resolvingSymlinksInPath())
                 active.document = reloaded
                 pdfView.document = reloaded
                 if let page = reloaded.page(at: min(savedPage, max(0, reloaded.pageCount - 1))) {
@@ -1318,6 +1399,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         inspectorSplitItem.maximumThickness = limit
     }
 
+    private func initialSidebarWidth(for item: NSSplitViewItem) -> CGFloat {
+        let designWidth = item === explorerSplitItem ? UIConstants.sidebarWidthDefault : UIConstants.inspectorWidthDefault
+        // At compact widths, leave room to drag a divider in either direction.
+        return min(designWidth, max(item.minimumThickness, item.maximumThickness - ReaderSplitView.grabInset))
+    }
+
     private func setSidebar(_ item: NSSplitViewItem, collapsed: Bool) {
         updateSidebarWidthLimits()
         guard item.isCollapsed != collapsed else { return }
@@ -1332,8 +1419,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             }
         }
         // No window animation: the content gives up space, never the desktop.
-        (splitViewController.splitView as? ReaderSplitView)?.setSidebarWidthConstraint(item === explorerSplitItem ? 0 : 1, visible: !collapsed)
+        let split = splitViewController.splitView as? ReaderSplitView
+        let isExplorer = item === explorerSplitItem
+        let index = isExplorer ? 0 : 1
+        if collapsed { split?.setSidebarWidthConstraint(index, visible: false) }
         item.isCollapsed = collapsed
+        if !collapsed {
+            split?.setInitialSidebarWidth(index, pane: item.viewController.view, width: initialSidebarWidth(for: item))
+            split?.setSidebarWidthConstraint(index, visible: true)
+        }
+        inspectorControl?.state = inspectorSplitItem.isCollapsed ? .off : .on
         splitViewController.splitView.layoutSubtreeIfNeeded()
         window.invalidateCursorRects(for: splitViewController.splitView)
         if !collapsed {
@@ -1454,22 +1549,73 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     }
 
     @objc public func saveDocument(_ sender: Any?) {
-        guard let active = tabManager.activeTab, let doc = pdfView.document else { return }
-        if AnnotationsManager.isMasterProtectedPath(active.path) {
+        guard let tab = tabManager.activeTab else { return }
+        if AnnotationsManager.isMasterProtectedPath(tab.path) {
             saveDocumentAs(sender)
-            return
+        } else if tab.isEdited {
+            queuePDFSave(for: tab)
         }
-        do {
-            try AnnotationsManager.saveDocumentSafely(doc, to: active.path)
-            active.lastKnownMtime = TabManager.fileMtime(forPath: active.path)
-            markDocumentEdited(false)
-        } catch {
-            UtilityWindows.shared.showError(title: "Save Failed", message: error.localizedDescription)
+    }
+
+    private func queuePDFSave(for tab: TabSession) {
+        let key = ObjectIdentifier(tab)
+        guard pendingPDFSaves[key] == nil else { return }
+        pendingPDFSaves[key] = Task { [weak self] in
+            guard let self else { return }
+            defer { self.pendingPDFSaves[key] = nil }
+            while tab.isEdited {
+                let generation = tab.editGeneration
+                let path = tab.path
+                let revision = tab.fileRevision
+                guard let data = tab.document.dataRepresentation() else {
+                    UtilityWindows.shared.showError(title: "Save Failed", message: "PDFKit could not encode the PDF. Your edits are still open.")
+                    return
+                }
+
+                do {
+                    tab.fileRevision = try await Task.detached(priority: .userInitiated) {
+                        try AnnotationsManager.saveOriginalPDF(data, at: path, matching: revision)
+                    }.value
+                    tab.lastKnownMtime = TabManager.fileMtime(forPath: path)
+                    if tab.editGeneration == generation {
+                        tab.isEdited = false
+                        self.updateEditedState()
+                    }
+                } catch {
+                    UtilityWindows.shared.showError(title: "Save Failed", message: error.localizedDescription)
+                    return
+                }
+            }
         }
+    }
+
+    /// Keep a tab alive until the outstanding write has committed or reported an error.
+    private func waitForPDFSaves(in tabs: [TabSession], then action: @escaping @MainActor () -> Void) -> Bool {
+        let tasks = tabs.compactMap { pendingPDFSaves[ObjectIdentifier($0)] }
+        guard !tasks.isEmpty else { return false }
+        Task {
+            for task in tasks { await task.value }
+            action()
+        }
+        return true
+    }
+
+    private func confirmDiscardEdits(in tabs: [TabSession]) -> Bool {
+        guard tabs.contains(where: \.isEdited) else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Discard Unsaved PDF Changes?"
+        alert.informativeText = "Keep the document open to save your edits with File → Save As…"
+        alert.addButton(withTitle: "Keep Open")
+        alert.addButton(withTitle: "Discard Changes")
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     @objc public func saveDocumentAs(_ sender: Any?) {
         guard let active = tabManager.activeTab, let doc = pdfView.document else { return }
+        if waitForPDFSaves(in: [active], then: { [weak self] in
+            guard let self, self.tabManager.activeTab === active else { return }
+            self.saveDocumentAs(nil)
+        }) { return }
         let defaultName = URL(fileURLWithPath: active.path).lastPathComponent
         guard let destPath = AnnotationsManager.runSavePanel(defaultFilename: defaultName.isEmpty ? "Document.pdf" : defaultName) else {
             return
@@ -1480,6 +1626,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             active.path = destPath
             active.title = URL(fileURLWithPath: destPath).deletingPathExtension().lastPathComponent
             active.lastKnownMtime = TabManager.fileMtime(forPath: destPath)
+            active.fileRevision = PDFFileRevision.read(at: URL(fileURLWithPath: destPath).resolvingSymlinksInPath())
             recordRecentFile(destPath)
             markDocumentEdited(false)
             bookmarksInspectorController.reload(forPath: destPath)
@@ -1674,14 +1821,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             window.toolbar?.isVisible = true
             updateTabBarVisibility()
             isPresentationModeActive = false
-        }
-    }
-
-    @objc private func historySegmentClicked(_ sender: NSSegmentedControl) {
-        if sender.selectedSegment == 0 {
-            navigateBack(nil)
-        } else {
-            navigateForward(nil)
         }
     }
 
@@ -1895,6 +2034,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         goPageItem.keyEquivalentModifierMask = [.command, .option]
         goPageItem.target = self
         viewMenu.addItem(goPageItem)
+        viewMenu.addItem(withTitle: "Back in Reading History", action: #selector(navigateBack(_:)), keyEquivalent: "").target = self
+        viewMenu.addItem(withTitle: "Forward in Reading History", action: #selector(navigateForward(_:)), keyEquivalent: "").target = self
 
         viewMenu.addItem(.separator())
 

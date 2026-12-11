@@ -1,9 +1,45 @@
 import AppKit
 import Foundation
 
-/// Native semantic styling for the reader. Color identifies selection or an
-/// actionable status; the document supplies the rest of the color.
+/// Dynamic chrome colors from the Stitch references. Labels keep AppKit's semantic colors.
 public enum ReaderAppearance {
+    private static func color(_ rgb: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+                green: CGFloat((rgb >> 8) & 255) / 255,
+                blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+
+    private static func adaptive(light: UInt32, dark: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            color(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light)
+        }
+    }
+
+    public static let canvas = adaptive(light: 0xE8EBEF, dark: 0x17191C)
+    static let panel = adaptive(light: 0xF4F6F8, dark: 0x1B1E22)
+    static let inspector = adaptive(light: 0xF4F6F8, dark: 0x202327)
+    static let activeTab = adaptive(light: 0xFFFFFF, dark: 0x282C31)
+    static let workspaceSelection = adaptive(light: 0xD8ECEF, dark: 0x082F35)
+    static let petroleum = adaptive(light: 0x082F35, dark: 0x8EB1B8)
+    static let hairline = adaptive(light: 0xD1D6DC, dark: 0x2E3339)
+    static let signalOrange = color(0xFF7838)
+
+    @MainActor
+    static func applyPanelBackground(to view: NSView, color: NSColor) {
+        let surface = NSBox()
+        surface.boxType = .custom
+        surface.borderWidth = 0
+        surface.fillColor = color
+        surface.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(surface, positioned: .below, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            surface.topAnchor.constraint(equalTo: view.topAnchor),
+            surface.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            surface.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+    }
+
     @MainActor
     public static func drawSelection(in rect: NSRect, radius: CGFloat, emphasized: Bool = true) {
         guard rect.width > 4, rect.height > 4 else { return }

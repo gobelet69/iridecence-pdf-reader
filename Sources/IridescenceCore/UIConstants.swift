@@ -11,7 +11,8 @@ public enum UIConstants {
 
     // MARK: - Sidebar & Split View Widths
     public static let sidebarWidthMin: CGFloat = 180.0
-    public static let sidebarWidthDefault: CGFloat = 230.0
+    public static let sidebarWidthDefault: CGFloat = 256.0
+    public static let inspectorWidthDefault: CGFloat = 288.0
     public static let sidebarWidthMax: CGFloat = 360.0
 
     public static let homeSidebarWidthMin: CGFloat = 180.0

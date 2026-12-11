@@ -40,6 +40,8 @@ public final class TabSession {
     public var mode: AppContentMode
     public var workspaceRoot: String?
     public var lastKnownMtime: UInt64?
+    var fileRevision: PDFFileRevision?
+    var editGeneration = 0
 
     public init(
         path: String,
@@ -61,6 +63,7 @@ public final class TabSession {
         self.mode = mode
         self.workspaceRoot = workspaceRoot
         self.lastKnownMtime = lastKnownMtime
+        self.fileRevision = PDFFileRevision.read(at: URL(fileURLWithPath: path).resolvingSymlinksInPath())
     }
 }
 
@@ -189,12 +192,12 @@ public final class TabManager {
     }
 }
 
-/// Custom Liquid Glass multi-document tab bar displaying up to 5 visible tab pills,
+/// Compact multi-document tab bar displaying up to 5 visible tabs,
 /// an overflow `+N ▾` menu button, a `+` new tab button, dirty dot `●`, and right-click context menu.
 @MainActor
-public final class TabBarView: NSVisualEffectView {
+public final class TabBarView: NSView {
     public static let maxVisiblePills: Int = 5
-    public static let barHeight: CGFloat = 36.0
+    public static let barHeight: CGFloat = 34.0
 
     public var onSelectTab: ((Int) -> Void)?
     public var onCloseTab: ((Int) -> Void)?
@@ -205,7 +208,7 @@ public final class TabBarView: NSVisualEffectView {
     private let scrollView = NSScrollView()
     private weak var manager: TabManager?
     private var visibleCapacity = 1
-    private let bottomSeparator = NSView()
+    private let bottomSeparator = NSBox()
     private var currentTabsSnapshot: [(title: String, path: String, isEdited: Bool)] = []
     private var currentActiveIndex: Int = 0
 
@@ -220,14 +223,12 @@ public final class TabBarView: NSVisualEffectView {
     }
 
     private func setupView() {
-        material = .headerView
-        blendingMode = .withinWindow
-        state = .followsWindowActiveState
         translatesAutoresizingMaskIntoConstraints = false
+        ReaderAppearance.applyPanelBackground(to: self, color: ReaderAppearance.panel)
 
         stackView.orientation = .horizontal
         stackView.alignment = .centerY
-        stackView.spacing = 8.0
+        stackView.spacing = 4
         // A clipped document view prevents tab titles from contributing to the
         // window's minimum fitting width, even during a split-view transition.
         scrollView.drawsBackground = false
@@ -236,16 +237,27 @@ public final class TabBarView: NSVisualEffectView {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = stackView
 
-        bottomSeparator.wantsLayer = true
-        bottomSeparator.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        bottomSeparator.boxType = .separator
         bottomSeparator.translatesAutoresizingMaskIntoConstraints = false
+
+        let plusButton = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "Open PDF in New Tab")
+                                  ?? NSImage(), target: self, action: #selector(newTabClicked(_:)))
+        plusButton.bezelStyle = .toolbar
+        plusButton.isBordered = false
+        plusButton.toolTip = "Open PDF in New Tab (⌘O)"
+        plusButton.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(scrollView)
         addSubview(bottomSeparator)
+        addSubview(plusButton)
 
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            scrollView.trailingAnchor.constraint(equalTo: plusButton.leadingAnchor, constant: -4),
+            plusButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            plusButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            plusButton.widthAnchor.constraint(equalToConstant: 24),
+            plusButton.heightAnchor.constraint(equalToConstant: 24),
             scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
 
@@ -258,7 +270,7 @@ public final class TabBarView: NSVisualEffectView {
 
     public func rebuild(from manager: TabManager) {
         self.manager = manager
-        visibleCapacity = max(1, min(Self.maxVisiblePills, Int((bounds.width - 80) / 224)))
+        visibleCapacity = max(1, min(Self.maxVisiblePills, Int((bounds.width - 88) / 176)))
         for sub in stackView.arrangedSubviews {
             stackView.removeArrangedSubview(sub)
             sub.removeFromSuperview()
@@ -293,20 +305,12 @@ public final class TabBarView: NSVisualEffectView {
             stackView.addArrangedSubview(overflowBtn)
         }
 
-        let plusBtn = NSButton(title: "", target: self, action: #selector(newTabClicked(_:)))
-        plusBtn.bezelStyle = .recessed
-        plusBtn.isBordered = false
-        if let img = NSImage(systemSymbolName: "plus", accessibilityDescription: "Open PDF in New Tab") {
-            plusBtn.image = img
-        }
-        plusBtn.toolTip = "Open PDF in New Tab (⌘O)"
-        stackView.addArrangedSubview(plusBtn)
         stackView.setFrameSize(NSSize(width: stackView.fittingSize.width, height: 28))
     }
 
     public override func layout() {
         super.layout()
-        let capacity = max(1, min(Self.maxVisiblePills, Int((bounds.width - 80) / 224)))
+        let capacity = max(1, min(Self.maxVisiblePills, Int((bounds.width - 88) / 176)))
         if capacity != visibleCapacity, let manager { rebuild(from: manager) }
     }
 
@@ -322,22 +326,22 @@ public final class TabBarView: NSVisualEffectView {
 
         let docIcon = NSImageView()
         docIcon.translatesAutoresizingMaskIntoConstraints = false
-        if let dImg = NSImage(systemSymbolName: isEdited ? "doc.badge.gearshape.fill" : "doc.richtext.fill", accessibilityDescription: nil) {
+        if let dImg = NSImage(systemSymbolName: isEdited ? "circle.fill" : "doc.richtext", accessibilityDescription: nil) {
             dImg.isTemplate = true
             docIcon.image = dImg
-            docIcon.contentTintColor = isSelected ? .labelColor : .secondaryLabelColor
+            docIcon.contentTintColor = isEdited ? ReaderAppearance.signalOrange : (isSelected ? ReaderAppearance.petroleum : .secondaryLabelColor)
         }
 
-        let displayTitle = isEdited ? "● \(title)" : title
-        let titleBtn = NSButton(title: displayTitle, target: self, action: #selector(tabPillClicked(_:)))
+        let titleBtn = NSButton(title: title, target: self, action: #selector(tabPillClicked(_:)))
         titleBtn.tag = index
         titleBtn.isBordered = false
-        titleBtn.font = .systemFont(ofSize: 11.5, weight: isSelected ? .semibold : .regular)
+        titleBtn.font = .systemFont(ofSize: 12, weight: isSelected ? .medium : .regular)
         titleBtn.contentTintColor = isSelected ? .labelColor : .secondaryLabelColor
         titleBtn.lineBreakMode = .byTruncatingTail
         titleBtn.translatesAutoresizingMaskIntoConstraints = false
         titleBtn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleBtn.toolTip = title
+        titleBtn.setAccessibilityLabel(isEdited ? "\(title), modified" : title)
 
         let closeBtn = NSButton(title: "", target: self, action: #selector(closePillClicked(_:)))
         closeBtn.tag = index
@@ -357,7 +361,7 @@ public final class TabBarView: NSVisualEffectView {
         NSLayoutConstraint.activate([
             pill.heightAnchor.constraint(equalToConstant: 26.0),
             pill.widthAnchor.constraint(greaterThanOrEqualToConstant: 108.0),
-            pill.widthAnchor.constraint(lessThanOrEqualToConstant: 216.0),
+            pill.widthAnchor.constraint(lessThanOrEqualToConstant: 172),
 
             docIcon.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8.0),
             docIcon.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
@@ -482,9 +486,9 @@ private final class TabPillContainerView: NSView {
         guard b.width > 4, b.height > 4 else { return }
         let path = NSBezierPath(roundedRect: b, xRadius: UIConstants.radiusRow, yRadius: UIConstants.radiusRow)
         if isSelected {
-            NSColor.controlBackgroundColor.setFill()
+            ReaderAppearance.activeTab.setFill()
             path.fill()
-            NSColor.separatorColor.setStroke()
+            ReaderAppearance.hairline.setStroke()
             path.lineWidth = 1
             path.stroke()
         }

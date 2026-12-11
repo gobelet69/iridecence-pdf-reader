@@ -55,12 +55,14 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
 
     private func setupViews() {
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("BookmarksColumn"))
-        col.width = 210.0
+        col.width = 210
+        col.resizingMask = .autoresizingMask
         outlineView.addTableColumn(col)
         outlineView.outlineTableColumn = col
         outlineView.headerView = nil
         outlineView.backgroundColor = .clear
-        outlineView.rowHeight = UIConstants.rowHeightSidebar
+        outlineView.rowHeight = UIConstants.rowHeightCompact
+        outlineView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         outlineView.style = .sourceList
         outlineView.delegate = self
         outlineView.dataSource = self
@@ -83,6 +85,7 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
         scrollView.documentView = outlineView
         scrollView.drawsBackground = false
         scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollView.contentView.postsFrameChangedNotifications = true
 
         NotificationCenter.default.addObserver(
             self,
@@ -90,6 +93,17 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
             name: NSView.boundsDidChangeNotification,
             object: scrollView.contentView
         )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(viewportDidResize(_:)),
+            name: NSView.frameDidChangeNotification,
+            object: scrollView.contentView
+        )
+    }
+
+    @objc private func viewportDidResize(_ notification: Notification) {
+        outlineView.sizeLastColumnToFit()
     }
 
     public func reload(forPath path: String? = nil) {
@@ -158,12 +172,13 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
     public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? InspectorItemNode else { return nil }
 
-        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: 32))
-        let iconView = NSImageView(frame: NSRect(x: 4, y: 8, width: 16, height: 16))
+        let cell = NSTableCellView()
+        let iconView = NSImageView()
+        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
         iconView.translatesAutoresizingMaskIntoConstraints = false
 
         let titleField = NSTextField(labelWithString: "")
-        titleField.font = .systemFont(ofSize: 12.0, weight: .medium)
+        titleField.font = .systemFont(ofSize: 12)
         titleField.textColor = .labelColor
         titleField.lineBreakMode = .byTruncatingTail
         titleField.maximumNumberOfLines = 1
@@ -214,16 +229,19 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
         cell.addSubview(iconView)
         cell.addSubview(titleField)
         cell.addSubview(pageBadge)
+        cell.textField = titleField
+        cell.imageView = iconView
+        cell.toolTip = "\(titleField.stringValue) · \(pageBadge.stringValue)"
 
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6.0),
             iconView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 16.0),
-            iconView.heightAnchor.constraint(equalToConstant: 16.0),
+            iconView.widthAnchor.constraint(equalToConstant: 14),
+            iconView.heightAnchor.constraint(equalToConstant: 14),
 
             titleField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6.0),
             titleField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            titleField.trailingAnchor.constraint(lessThanOrEqualTo: pageBadge.leadingAnchor, constant: -6.0),
+            titleField.trailingAnchor.constraint(equalTo: pageBadge.leadingAnchor, constant: -8),
 
             pageBadge.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8.0),
             pageBadge.centerYAnchor.constraint(equalTo: cell.centerYAnchor)

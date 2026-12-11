@@ -8,7 +8,8 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
     public let scrollView: NSScrollView
     public let containerView: NSVisualEffectView
     public let headerLabel: NSTextField
-    public let countBadge: MetadataBadge
+    public var onShowLibrary: (() -> Void)?
+    public var onChooseWorkspace: (() -> Void)?
     public let emptyStateView: EmptyStateView
 
     public private(set) var rootNode: WorkspaceNode?
@@ -16,6 +17,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
     public var onOpenFolderAsWorkspace: ((URL) -> Void)?
     public var onRequestICloudDownload: ((URL) -> Void)?
 
+    private var activeDocumentKey: String?
     private let hoverCoordinator = HoverCoordinator()
     private var suppressSelectionCallback = false
     private var directoryWatchSource: DispatchSourceFileSystemObject?
@@ -27,7 +29,6 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         self.scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 230, height: 680))
         self.containerView = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 230, height: 740))
         self.headerLabel = NSTextField(labelWithString: "WORKSPACE")
-        self.countBadge = MetadataBadge(text: "", style: .neutral)
         self.emptyStateView = EmptyStateView(
             symbolName: "folder.badge.questionmark",
             title: "No PDFs in Workspace",
@@ -52,7 +53,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         outlineView.headerView = nil
         outlineView.backgroundColor = .clear
         outlineView.rowHeight = UIConstants.rowHeightCompact
-        outlineView.indentationPerLevel = 13.0
+        outlineView.indentationPerLevel = 12
         outlineView.style = .sourceList
         outlineView.delegate = self
         outlineView.dataSource = self
@@ -93,21 +94,40 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
             object: scrollView.contentView
         )
 
-        let headerIcon = NSImageView()
-        headerIcon.translatesAutoresizingMaskIntoConstraints = false
-        if let fImg = NSImage(systemSymbolName: "folder.fill.badge.gearshape", accessibilityDescription: nil) {
-            fImg.isTemplate = true
-            headerIcon.image = fImg
-            headerIcon.contentTintColor = NSColor.secondaryLabelColor
-        }
+        let homeButton = NSButton(image: NSImage(systemSymbolName: "house", accessibilityDescription: "Library Home")
+                                  ?? NSImage(), target: self, action: #selector(showLibrary(_:)))
+        homeButton.bezelStyle = .toolbar
+        homeButton.isBordered = false
+        homeButton.toolTip = "Library Home"
+        homeButton.translatesAutoresizingMaskIntoConstraints = false
 
-        headerLabel.font = .systemFont(ofSize: 11.0, weight: .bold)
-        headerLabel.textColor = NSColor.secondaryLabelColor
+        let header = NSView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        let workspaceButton = NSButton(image: NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Switch Workspace")
+                                       ?? NSImage(), target: self, action: #selector(showWorkspaces(_:)))
+        workspaceButton.bezelStyle = .toolbar
+        workspaceButton.isBordered = false
+        workspaceButton.contentTintColor = ReaderAppearance.petroleum
+        workspaceButton.toolTip = "Switch Workspace"
+        workspaceButton.translatesAutoresizingMaskIntoConstraints = false
+
+        headerLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         headerLabel.lineBreakMode = .byTruncatingTail
         headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        countBadge.isHidden = true
+        let chooser = NSButton(image: NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: "Switch Workspace")
+                               ?? NSImage(), target: self, action: #selector(showWorkspaces(_:)))
+        chooser.bezelStyle = .toolbar
+        chooser.isBordered = false
+        chooser.contentTintColor = .secondaryLabelColor
+        chooser.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .medium)
+        chooser.toolTip = "Switch Workspace"
+        chooser.translatesAutoresizingMaskIntoConstraints = false
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
         emptyStateView.isHidden = true
 
         containerView.material = .sidebar
@@ -115,41 +135,95 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         containerView.state = .followsWindowActiveState
         containerView.autoresizingMask = [.width, .height]
 
-        containerView.addSubview(headerIcon)
-        containerView.addSubview(headerLabel)
-        containerView.addSubview(countBadge)
-        containerView.addSubview(scrollView)
-        containerView.addSubview(emptyStateView)
+        let browser = NSView()
+        browser.translatesAutoresizingMaskIntoConstraints = false
+        ReaderAppearance.applyPanelBackground(to: browser, color: ReaderAppearance.panel)
+        containerView.addSubview(browser)
+        containerView.addSubview(homeButton)
+        [header, separator, scrollView, emptyStateView].forEach { browser.addSubview($0) }
+        [workspaceButton, headerLabel, chooser].forEach { header.addSubview($0) }
 
         NSLayoutConstraint.activate([
+            homeButton.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -12),
+            homeButton.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 8),
+            homeButton.widthAnchor.constraint(equalToConstant: 28),
+            homeButton.heightAnchor.constraint(equalToConstant: 28),
 
-            headerIcon.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 54.0),
-            headerIcon.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 14.0),
-            headerIcon.widthAnchor.constraint(equalToConstant: 14.0),
-            headerIcon.heightAnchor.constraint(equalToConstant: 14.0),
+            browser.topAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.topAnchor),
+            browser.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            browser.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+            browser.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
 
-            headerLabel.centerYAnchor.constraint(equalTo: headerIcon.centerYAnchor),
-            headerLabel.leadingAnchor.constraint(equalTo: headerIcon.trailingAnchor, constant: 6.0),
-            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: countBadge.leadingAnchor, constant: -6.0),
+            header.topAnchor.constraint(equalTo: browser.topAnchor),
+            header.leadingAnchor.constraint(equalTo: browser.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: browser.trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: 36),
 
-            countBadge.centerYAnchor.constraint(equalTo: headerIcon.centerYAnchor),
-            countBadge.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -12.0),
+            workspaceButton.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
+            workspaceButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            workspaceButton.widthAnchor.constraint(equalToConstant: 20),
+            headerLabel.leadingAnchor.constraint(equalTo: workspaceButton.trailingAnchor, constant: 4),
+            headerLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            chooser.leadingAnchor.constraint(equalTo: headerLabel.trailingAnchor, constant: 2),
+            chooser.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            chooser.widthAnchor.constraint(equalToConstant: 18),
+            chooser.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -12),
 
-            scrollView.topAnchor.constraint(equalTo: headerIcon.bottomAnchor, constant: 8.0),
-            scrollView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
+            separator.topAnchor.constraint(equalTo: header.bottomAnchor),
+            separator.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1),
 
-            emptyStateView.topAnchor.constraint(equalTo: headerIcon.bottomAnchor, constant: 8.0),
-            emptyStateView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 8.0),
-            emptyStateView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -8.0),
-            emptyStateView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor, constant: -8.0)
+            scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 4),
+            scrollView.leadingAnchor.constraint(equalTo: browser.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: browser.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: browser.bottomAnchor),
+
+            emptyStateView.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            emptyStateView.leadingAnchor.constraint(equalTo: browser.leadingAnchor, constant: 8),
+            emptyStateView.trailingAnchor.constraint(equalTo: browser.trailingAnchor, constant: -8),
+            emptyStateView.bottomAnchor.constraint(equalTo: browser.bottomAnchor, constant: -8)
         ])
     }
 
+    @objc private func showLibrary(_ sender: Any?) {
+        onShowLibrary?()
+    }
+
+    @objc private func showWorkspaces(_ sender: NSButton) {
+        let menu = NSMenu(title: "Workspaces")
+        let current = rootNode.map { UIConstants.canonicalPath($0.path) }
+        let recent = UserDefaults.standard.stringArray(forKey: SettingsKeys.recentWorkspaces) ?? []
+        for path in recent where UIConstants.canonicalPath(path) != current {
+            let item = menu.addItem(withTitle: URL(fileURLWithPath: path).lastPathComponent,
+                                    action: #selector(openRecentWorkspace(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = path
+            item.toolTip = path
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(withTitle: "Open Workspace…", action: #selector(chooseWorkspace(_:)), keyEquivalent: "").target = self
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
+    }
+
+    @objc private func openRecentWorkspace(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            chooseWorkspace(sender)
+            return
+        }
+        onOpenFolderAsWorkspace?(URL(fileURLWithPath: path, isDirectory: true))
+    }
+
+    @objc private func chooseWorkspace(_ sender: Any?) {
+        onChooseWorkspace?()
+    }
+
     public func loadWorkspace(rootURL: URL) {
+        activeDocumentKey = nil
         hoverCoordinator.clear(in: outlineView)
-        let folderName = rootURL.lastPathComponent.isEmpty ? "WORKSPACE" : rootURL.lastPathComponent.uppercased()
+        let folderName = rootURL.lastPathComponent.isEmpty ? "WORKSPACE" : rootURL.lastPathComponent
         headerLabel.stringValue = folderName
 
         let root = WorkspaceNode(
@@ -165,7 +239,6 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         let isEmpty = root.children.isEmpty
         scrollView.isHidden = isEmpty
         emptyStateView.isHidden = !isEmpty
-        countBadge.stringValue = isEmpty ? "0" : "\(root.children.count)"
 
         startDirectoryWatcher(for: rootURL.path)
         AppLogger.shared.log(.workspace, "Loaded workspace tree at \(rootURL.path) (\(root.children.count) top-level items)")
@@ -185,7 +258,6 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         let isEmpty = root.children.isEmpty
         scrollView.isHidden = isEmpty
         emptyStateView.isHidden = !isEmpty
-        countBadge.stringValue = isEmpty ? "0" : "\(root.children.count)"
 
         suppressSelectionCallback = true
         defer { suppressSelectionCallback = false }
@@ -322,6 +394,21 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         }
     }
 
+    func markActiveDocument(atPath path: String?) {
+        let key = path.map { UIConstants.canonicalPath($0) }
+        guard key != activeDocumentKey else { return }
+        activeDocumentKey = key
+        outlineView.enumerateAvailableRowViews { row, index in
+            guard let row = row as? GlassTableRowView else { return }
+            row.marksActiveDocument = isActiveDocument(outlineView.item(atRow: index))
+        }
+    }
+
+    private func isActiveDocument(_ item: Any?) -> Bool {
+        guard let activeDocumentKey, let node = item as? WorkspaceNode, !node.isDirectory else { return false }
+        return UIConstants.canonicalPath(node.path) == activeDocumentKey
+    }
+
     /// Expands parent folders and highlights the row corresponding to `filePath` in the workspace tree.
     public func revealFile(atPath filePath: String) {
         guard let root = rootNode else { return }
@@ -404,6 +491,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
 
     public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         let rowView = GlassTableRowView()
+        rowView.marksActiveDocument = isActiveDocument(item)
         let idx = outlineView.row(forItem: item)
         if idx >= 0 && idx == hoverCoordinator.currentRow {
             rowView.isHovered = true
@@ -418,7 +506,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
 
         let iconView = NSImageView()
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        let symbolName = node.isDirectory ? "folder.fill" : "doc.richtext.fill"
+        let symbolName = node.isDirectory ? "folder" : "doc.richtext"
         if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
             img.isTemplate = true
             iconView.image = img
@@ -435,7 +523,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
 
         let displayName = node.isDirectory ? node.name : URL(fileURLWithPath: node.name).deletingPathExtension().lastPathComponent
         let label = NSTextField(labelWithString: displayName.isEmpty ? node.name : displayName)
-        label.font = .systemFont(ofSize: 12.5, weight: node.isDirectory ? .semibold : .regular)
+        label.font = .systemFont(ofSize: 13, weight: .regular)
         label.textColor = (node.iCloudStatus == .cloudOnly) ? .secondaryLabelColor : .labelColor
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1

@@ -9,7 +9,7 @@ public enum SettingsKeys {
 
     public static let defaultDisplayMode = "PrefDefaultDisplayMode" // 0=Single, 1=Continuous, 2=TwoUp
     public static let defaultZoomMode = "PrefDefaultZoomMode"       // 0=FitWidth, 1=ActualSize
-    public static let defaultHighlightColor = "PrefDefaultHighlightColor" // 0=Yellow, 1=Green, 2=Blue, 3=Pink
+    public static let defaultHighlightColor = "PrefDefaultHighlightColor" // 0=Yellow, 1=Green, 2=Blue, 3=Pink, 4=Orange
     public static let restoreReadingPos = "PrefRestoreReadingPos"
 
     public static let autoRevealSidebar = "PrefAutoRevealSidebar"
@@ -140,8 +140,8 @@ public final class SettingsManager: @unchecked Sendable {
     }
 
     public var defaultHighlightColorIndex: Int {
-        get { min(max(int(forKey: SettingsKeys.defaultHighlightColor, default: 0), 0), 3) }
-        set { set(min(max(newValue, 0), 3), forKey: SettingsKeys.defaultHighlightColor) }
+        get { min(max(int(forKey: SettingsKeys.defaultHighlightColor, default: 0), 0), 4) }
+        set { set(min(max(newValue, 0), 4), forKey: SettingsKeys.defaultHighlightColor) }
     }
 
     public var restoreReadingPos: Bool {
@@ -219,6 +219,8 @@ public final class SettingsManager: @unchecked Sendable {
             return NSColor(srgbRed: 0.45, green: 0.75, blue: 0.98, alpha: 0.45) // Blue
         case 3:
             return NSColor(srgbRed: 0.98, green: 0.50, blue: 0.75, alpha: 0.45) // Pink
+        case 4:
+            return ReaderAppearance.signalOrange.withAlphaComponent(0.45)
         default:
             return NSColor(srgbRed: 1.0, green: 0.92, blue: 0.23, alpha: 0.45)  // Yellow
         }

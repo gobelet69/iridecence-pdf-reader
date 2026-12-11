@@ -38,6 +38,21 @@ public enum AnnotationSaveError: LocalizedError, Equatable {
     }
 }
 
+/// A disk revision captured when opening or successfully saving a tab.
+struct PDFFileRevision: Equatable, Sendable {
+    let modifiedAt: Date
+    let size: UInt64
+    let fileNumber: UInt64
+
+    static func read(at url: URL) -> Self? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let modifiedAt = attributes[.modificationDate] as? Date,
+              let size = attributes[.size] as? UInt64,
+              let fileNumber = attributes[.systemFileNumber] as? UInt64 else { return nil }
+        return Self(modifiedAt: modifiedAt, size: size, fileNumber: fileNumber)
+    }
+}
+
 /// Manages PDFKit annotations (Highlight, Underline, Strikeout, TextNote) with multi-line
 /// `quadrilateralPoints` support and atomic safe saving with strict `/Documents/MASTER` protection.
 public enum AnnotationsManager {
@@ -206,47 +221,54 @@ public enum AnnotationsManager {
         return false
     }
 
-    /// Safely writes a `PDFDocument` to disk using an atomic temporary file swap,
-    /// strictly blocking any path inside `/Documents/MASTER`.
+    /// Replaces the destination only after PDFKit has written a valid temporary file.
     public static func saveDocumentSafely(_ doc: PDFDocument, to filePath: String) throws {
-        if isMasterProtectedPath(filePath) {
-            AppLogger.shared.log(.error, "Blocked attempt to save inside protected MASTER directory: \(filePath)")
-            throw AnnotationSaveError.masterDirectoryProtected
-        }
-
-        let targetURL = URL(fileURLWithPath: filePath)
-        let parentDir = targetURL.deletingLastPathComponent()
-        let fileName = targetURL.lastPathComponent
-        let tempURL = parentDir.appendingPathComponent(".\(fileName).iridescence_tmp.pdf")
-
-        // Double-check tempURL is also outside MASTER
-        if isMasterProtectedPath(tempURL.path) {
-            throw AnnotationSaveError.masterDirectoryProtected
-        }
-
-        guard doc.write(to: tempURL) else {
-            let _ = try? FileManager.default.removeItem(at: tempURL)
-            throw AnnotationSaveError.writeFailed("PDFKit failed to write temporary PDF at \(tempURL.path)")
-        }
-
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: tempURL.path),
-              let fileSize = attrs[.size] as? UInt64,
-              fileSize >= 64 else {
-            let _ = try? FileManager.default.removeItem(at: tempURL)
-            throw AnnotationSaveError.writeFailed("Temporary PDF file is unexpectedly empty or invalid.")
-        }
-
-        do {
-            if FileManager.default.fileExists(atPath: targetURL.path) {
-                _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: tempURL)
-            } else {
-                try FileManager.default.moveItem(at: tempURL, to: targetURL)
+        try replacePDF(at: filePath) { temporary in
+            guard doc.write(to: temporary) else {
+                throw AnnotationSaveError.writeFailed("PDFKit could not write the PDF.")
             }
-            AppLogger.shared.log(.pdf, "Safely saved PDF document to \(filePath) (\(fileSize) bytes)")
-        } catch {
-            let _ = try? FileManager.default.removeItem(at: tempURL)
-            throw AnnotationSaveError.writeFailed("Failed to finalize saved PDF at \(filePath): \(error.localizedDescription)")
         }
+    }
+
+    /// The PDFKit snapshot is taken on the main actor. Only the bytes cross to the worker.
+    static func saveOriginalPDF(_ data: Data, at filePath: String,
+                                matching revision: PDFFileRevision?) throws -> PDFFileRevision? {
+        try replacePDF(at: filePath, beforeReplace: { target in
+            guard let revision, PDFFileRevision.read(at: target) == revision else {
+                throw AnnotationSaveError.writeFailed("The original PDF changed on disk. Use Save As… to keep your edits in a separate file.")
+            }
+        }) { temporary in
+            try data.write(to: temporary)
+        }
+        let target = URL(fileURLWithPath: filePath).resolvingSymlinksInPath()
+        return PDFFileRevision.read(at: target)
+    }
+
+    private static func replacePDF(at filePath: String, beforeReplace: ((URL) throws -> Void)? = nil,
+                                   write: (URL) throws -> Void) throws {
+        let requested = URL(fileURLWithPath: filePath)
+        let parent = requested.deletingLastPathComponent().resolvingSymlinksInPath()
+        let target = parent.appendingPathComponent(requested.lastPathComponent).resolvingSymlinksInPath()
+        guard !isMasterProtectedPath(filePath), !isMasterProtectedPath(target.path) else {
+            throw AnnotationSaveError.masterDirectoryProtected
+        }
+        let temporary = target.deletingLastPathComponent().appendingPathComponent(".iridescence-\(UUID()).pdf")
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: temporary) }
+
+        try write(temporary)
+        guard let size = try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size >= 64, PDFDocument(url: temporary) != nil else {
+            throw AnnotationSaveError.writeFailed("The temporary PDF is empty or invalid.")
+        }
+
+        try beforeReplace?(target)
+        if beforeReplace != nil || manager.fileExists(atPath: target.path) {
+            _ = try manager.replaceItemAt(target, withItemAt: temporary)
+        } else {
+            try manager.moveItem(at: temporary, to: target)
+        }
+        AppLogger.shared.log(.pdf, "Safely saved PDF document (\(size) bytes)")
     }
 
     @MainActor

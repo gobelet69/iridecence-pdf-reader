@@ -7,6 +7,9 @@ import Foundation
 /// and full support for Increase Contrast accessibility mode.
 @MainActor
 public final class GlassTableRowView: NSTableRowView {
+    var marksActiveDocument = false {
+        didSet { if oldValue != marksActiveDocument { needsDisplay = true } }
+    }
     public var isHovered: Bool = false {
         didSet {
             if oldValue != isHovered {
@@ -42,21 +45,22 @@ public final class GlassTableRowView: NSTableRowView {
     }
 
     public override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected else { return }
-        let b = bounds
-        guard b.width > 12.0, b.height > 4.0 else { return }
-
-        let inset = capsuleRect()
-        ReaderAppearance.drawSelection(in: inset, radius: UIConstants.radiusRow, emphasized: isEmphasized && window?.isKeyWindow == true)
+        guard isSelected, !marksActiveDocument, bounds.width > 12, bounds.height > 4 else { return }
+        ReaderAppearance.drawSelection(in: capsuleRect(), radius: UIConstants.radiusRow,
+                                       emphasized: isEmphasized && window?.isKeyWindow == true)
     }
 
     public override func drawBackground(in dirtyRect: NSRect) {
-        guard isHovered && !isSelected else { return }
-        let b = bounds
-        guard b.width > 12.0, b.height > 4.0 else { return }
-
+        guard bounds.width > 12, bounds.height > 4 else { return }
         let inset = capsuleRect()
-        ReaderAppearance.drawHover(in: inset, radius: UIConstants.radiusRow)
+        if marksActiveDocument {
+            ReaderAppearance.workspaceSelection.setFill()
+            NSBezierPath(roundedRect: inset, xRadius: 6, yRadius: 6).fill()
+            ReaderAppearance.signalOrange.setFill()
+            NSBezierPath(ovalIn: NSRect(x: inset.minX + 4, y: inset.midY - 2, width: 4, height: 4)).fill()
+        } else if isHovered && !isSelected {
+            ReaderAppearance.drawHover(in: inset, radius: UIConstants.radiusRow)
+        }
     }
 }
 

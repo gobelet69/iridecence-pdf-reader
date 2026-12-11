@@ -32,13 +32,14 @@ public final class PDFSearchResultItem: NSObject {
 /// Supports synchronous search for documents `<= 500` pages and asynchronous `beginFindString` for `> 500` pages,
 /// preventing stale search notifications from previous tabs (BUG-04 fix).
 @MainActor
-public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate, PDFDocumentDelegate {
+public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate, PDFDocumentDelegate {
     public static let maxResultsCap: Int = 500
     public static let asyncPageThreshold: Int = 500
 
     public let containerView: NSView
-    public let searchField: NSTextField
-    public let scopeControl = NSPopUpButton()
+    public let searchField: NSSearchField
+    public private(set) var searchScope = 0
+    private let scopeMenu = NSMenu(title: "Search Scope")
     public var searchRootProvider: ((Int) -> String?)?
     public var indexingProvider: (() -> Bool)?
     public var onOpenSearchResult: ((String, Int) -> Void)?
@@ -57,7 +58,7 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     public init(pdfView: PDFView?) {
         self.pdfView = pdfView
         self.containerView = NSView(frame: NSRect(x: 0, y: 0, width: 230, height: 660))
-        self.searchField = NSTextField(string: "")
+        self.searchField = NSSearchField(string: "")
         self.statusLabel = NSTextField(labelWithString: "")
         self.outlineView = NSOutlineView(frame: NSRect(x: 0, y: 0, width: 230, height: 600))
         self.scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 230, height: 600))
@@ -73,11 +74,16 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     private func setupViews() {
         searchField.placeholderString = "Search in document…"
         searchField.delegate = self
+        searchField.font = .systemFont(ofSize: 12)
+        searchField.setAccessibilityLabel("Search in Document")
         searchField.translatesAutoresizingMaskIntoConstraints = false
-        scopeControl.addItems(withTitles: ["Current PDF", "Current Folder", "Workspace"])
-        scopeControl.target = self
-        scopeControl.action = #selector(scopeChanged(_:))
-        scopeControl.translatesAutoresizingMaskIntoConstraints = false
+        for (index, title) in ["Current PDF", "Current Folder", "Workspace"].enumerated() {
+            let item = scopeMenu.addItem(withTitle: title, action: #selector(scopeChanged(_:)), keyEquivalent: "")
+            item.tag = index
+            item.target = self
+            item.state = index == searchScope ? .on : .off
+        }
+        searchField.searchMenuTemplate = scopeMenu
 
         statusLabel.font = .systemFont(ofSize: 11.0, weight: .medium)
         statusLabel.textColor = .secondaryLabelColor
@@ -122,20 +128,16 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         )
 
         containerView.addSubview(searchField)
-        containerView.addSubview(scopeControl)
         containerView.addSubview(statusLabel)
         containerView.addSubview(scrollView)
         containerView.addSubview(emptyStateView)
 
         NSLayoutConstraint.activate([
-            scopeControl.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 8),
-            scopeControl.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 10),
-            scopeControl.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -10),
-            searchField.topAnchor.constraint(equalTo: scopeControl.bottomAnchor, constant: 6.0),
-            searchField.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 10.0),
-            searchField.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -10.0),
+            searchField.topAnchor.constraint(equalTo: containerView.topAnchor),
+            searchField.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 12),
+            searchField.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -12),
 
-            statusLabel.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 4.0),
+            statusLabel.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 4),
             statusLabel.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 12.0),
             statusLabel.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -12.0),
             statusLabel.heightAnchor.constraint(equalToConstant: 15.0),
@@ -222,7 +224,7 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         results.removeAll()
 
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if scopeControl.indexOfSelectedItem > 0, !trimmed.isEmpty {
+        if searchScope > 0, !trimmed.isEmpty {
             guard SettingsManager.shared.deepWorkspaceSearch else {
                 statusLabel.stringValue = "Enable workspace indexing in Settings"
                 statusLabel.isHidden = false
@@ -231,7 +233,7 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
                 outlineView.reloadData()
                 return
             }
-            guard let root = searchRootProvider?(scopeControl.indexOfSelectedItem) else {
+            guard let root = searchRootProvider?(searchScope) else {
                 statusLabel.stringValue = "Open a workspace to search here"
                 statusLabel.isHidden = false
                 outlineView.reloadData()
@@ -349,7 +351,7 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
             statusLabel.stringValue = isSearchingAsync ? "\(count) \(suffix) (searching…)" : "\(count) \(suffix)"
             statusLabel.isHidden = false
         }
-        if scopeControl.indexOfSelectedItem > 0, indexingProvider?() == true {
+        if searchScope > 0, indexingProvider?() == true {
             statusLabel.stringValue += " — indexing…"
         }
     }
@@ -389,8 +391,11 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         executeSearch(searchField.stringValue)
     }
 
-    @objc private func scopeChanged(_ sender: Any?) {
-        switch scopeControl.indexOfSelectedItem {
+    @objc private func scopeChanged(_ sender: NSMenuItem) {
+        searchScope = sender.tag
+        for item in scopeMenu.items { item.state = item.tag == searchScope ? .on : .off }
+        searchField.searchMenuTemplate = scopeMenu
+        switch searchScope {
         case 1: searchField.placeholderString = "Search in folder…"
         case 2: searchField.placeholderString = "Search in workspace…"
         default: searchField.placeholderString = "Search in document…"
