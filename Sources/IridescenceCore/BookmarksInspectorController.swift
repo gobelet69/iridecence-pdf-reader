@@ -199,28 +199,28 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
             if let img = NSImage(systemSymbolName: "bookmark.fill", accessibilityDescription: nil) {
                 img.isTemplate = true
                 iconView.image = img
-                iconView.contentTintColor = .controlAccentColor
+                iconView.contentTintColor = .labelColor
             }
             titleField.stringValue = bm.label
             pageBadge.stringValue = "p.\(bm.pageIndex + 1)"
 
         case .annotation(let ann):
-            let (symName, tint): (String, NSColor) = {
+            let symName: String = {
                 switch ann.subtype {
                 case "Highlight":
-                    return ("highlighter", .systemYellow)
+                    return "highlighter"
                 case "Underline":
-                    return ("underline", .controlAccentColor)
+                    return "underline"
                 case "StrikeOut":
-                    return ("strikethrough", .systemRed)
+                    return "strikethrough"
                 default:
-                    return ("note.text", .systemOrange)
+                    return "note.text"
                 }
             }()
             if let img = NSImage(systemSymbolName: symName, accessibilityDescription: nil) {
                 img.isTemplate = true
                 iconView.image = img
-                iconView.contentTintColor = tint
+                iconView.contentTintColor = .secondaryLabelColor
             }
             titleField.stringValue = ann.textPreview.isEmpty ? ann.subtype : ann.textPreview
             pageBadge.stringValue = "p.\(ann.pageIndex + 1)"

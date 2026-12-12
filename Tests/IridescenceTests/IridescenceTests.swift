@@ -731,7 +731,7 @@ final class IridescenceTests: XCTestCase {
 
         for seg in 0...4 {
             app.switchSidebarToIndex(seg)
-            XCTAssertEqual(app.rightSegmentedControl.selectedSegment, seg)
+            XCTAssertEqual(app.inspectorModeIndex, seg)
         }
 
         app.closeTab(at: 0)

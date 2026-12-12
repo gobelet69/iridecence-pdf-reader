@@ -39,9 +39,27 @@ echo "Copying native Swift binary ($BIN_PATH)..."
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/Iridescence"
 chmod +x "$APP_BUNDLE/Contents/MacOS/Iridescence"
 
-if [ -f AppIcon.icns ]; then
-    echo "Copying app icon..."
-    cp AppIcon.icns "$APP_BUNDLE/Contents/Resources/"
+# Icon Composer is available with the macOS 26 SDK and later.
+# Older toolchains still package the checked-in default rendition.
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+ASSET_OUTPUT="$(mktemp -d /tmp/iridecence-pdf-reader-assets.XXXXXX)"
+trap 'rm -rf "$ASSET_OUTPUT"' EXIT
+ASSET_ARGS=(Resources/Appearance.xcassets --accent-color ReaderAccent)
+ICON_NAME=""
+if [ "${SDK_VERSION%%.*}" -ge 26 ]; then
+    ASSET_ARGS+=(Resources/AppIcon.icon --app-icon AppIcon)
+    ICON_NAME="AppIcon"
+fi
+xcrun actool "${ASSET_ARGS[@]}" --compile "$ASSET_OUTPUT" --platform macosx \
+    --minimum-deployment-target 14.0 --output-partial-info-plist "$ASSET_OUTPUT/partial.plist" \
+    --output-format human-readable-text --warnings --errors
+test -s "$ASSET_OUTPUT/Assets.car"
+cp "$ASSET_OUTPUT/Assets.car" "$APP_BUNDLE/Contents/Resources/"
+if [ -n "$ICON_NAME" ]; then
+    test -s "$ASSET_OUTPUT/AppIcon.icns"
+    cp "$ASSET_OUTPUT/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/"
+else
+    cp "AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 fi
 
 echo "Creating Info.plist..."
@@ -60,10 +78,12 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'PLIST'
     <string>Iridescence PDF Reader</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>NSAccentColorName</key>
+    <string>ReaderAccent</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.1.0</string>
+    <string>2.2.0</string>
     <key>CFBundleVersion</key>
-    <string>210</string>
+    <string>220</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
@@ -103,7 +123,11 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'PLIST'
 </plist>
 PLIST
 
+if [ -n "$ICON_NAME" ]; then
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string $ICON_NAME" "$APP_BUNDLE/Contents/Info.plist"
+fi
+
 echo "Ad-hoc signing $APP_BUNDLE..."
 codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
 
-echo "Done! Built 100% Native Swift '$APP_BUNDLE' (v2.1.0)."
+echo "Done! Built 100% Native Swift '$APP_BUNDLE' (v2.2.0)."

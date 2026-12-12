@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// Dynamic chrome colors from the Stitch references. Labels keep AppKit's semantic colors.
+/// Neutral chrome colors for both appearances. Labels keep AppKit's semantic colors.
 public enum ReaderAppearance {
     private static func color(_ rgb: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
@@ -15,14 +15,26 @@ public enum ReaderAppearance {
         }
     }
 
-    public static let canvas = adaptive(light: 0xE8EBEF, dark: 0x17191C)
-    static let panel = adaptive(light: 0xF4F6F8, dark: 0x1B1E22)
-    static let inspector = adaptive(light: 0xF4F6F8, dark: 0x202327)
-    static let activeTab = adaptive(light: 0xFFFFFF, dark: 0x282C31)
-    static let workspaceSelection = adaptive(light: 0xD8ECEF, dark: 0x082F35)
-    static let petroleum = adaptive(light: 0x082F35, dark: 0x8EB1B8)
-    static let hairline = adaptive(light: 0xD1D6DC, dark: 0x2E3339)
-    static let signalOrange = color(0xFF7838)
+    public static let canvas = adaptive(light: 0xEBEBEB, dark: 0x191919)
+    static let panel = adaptive(light: 0xF1F2F3, dark: 0x202020)
+    static let activeTab = adaptive(light: 0xFFFFFF, dark: 0x2C2C2C)
+    static let hairline = adaptive(light: 0xD6D6D6, dark: 0x333333)
+    static let neutralControlFill = adaptive(light: 0xDEDEDE, dark: 0x353535)
+    static let thumbnailOutline = adaptive(light: 0x343434, dark: 0xB6B6B6)
+    static let thumbnailBadge = color(0x343434)
+
+    @MainActor
+    static func drawActiveControl(in rect: NSRect, radius: CGFloat, pixel: CGFloat) {
+        let path = NSBezierPath(roundedRect: rect.insetBy(dx: pixel / 2, dy: pixel / 2),
+                               xRadius: radius, yRadius: radius)
+        activeTab.setFill()
+        path.fill()
+        let border: NSColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            ? .secondaryLabelColor : hairline
+        border.setStroke()
+        path.lineWidth = pixel
+        path.stroke()
+    }
 
     @MainActor
     static func applyPanelBackground(to view: NSView, color: NSColor) {
@@ -45,7 +57,7 @@ public enum ReaderAppearance {
         guard rect.width > 4, rect.height > 4 else { return }
         let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
         let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let color: NSColor = emphasized ? .controlAccentColor : .secondaryLabelColor
+        let color: NSColor = emphasized ? .labelColor : .secondaryLabelColor
         color.withAlphaComponent(highContrast ? 0.28 : 0.14).setFill()
         path.fill()
         if highContrast {
@@ -60,6 +72,44 @@ public enum ReaderAppearance {
         guard rect.width > 4, rect.height > 4 else { return }
         NSColor.labelColor.withAlphaComponent(0.06).setFill()
         NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+    }
+}
+
+/// A native button with the same neutral active treatment in the rail and inspector.
+@MainActor
+final class ReaderChromeButton: NSButton {
+    var isActive = false {
+        didSet { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isActive {
+            ReaderAppearance.drawActiveControl(in: bounds, radius: 4, pixel: 1 / (window?.backingScaleFactor ?? 1))
+        } else if isHighlighted {
+            ReaderAppearance.drawHover(in: bounds, radius: 4)
+        }
+        super.draw(dirtyRect)
+    }
+}
+
+@MainActor
+final class ReaderHairline: NSView {
+    let vertical: Bool
+
+    init(vertical: Bool) {
+        self.vertical = vertical
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
+        ReaderAppearance.hairline.setFill()
+        NSRect(x: 0, y: 0, width: vertical ? pixel : bounds.width,
+               height: vertical ? bounds.height : pixel).fill()
     }
 }
 
@@ -86,13 +136,15 @@ public final class MetadataBadge: NSView {
     }
 
     public let label: NSTextField
+    private let showsBackground: Bool
     public var style: Style = .neutral {
         didSet { needsDisplay = true; updateTextColor() }
     }
 
-    public init(text: String = "", style: Style = .neutral) {
+    public init(text: String = "", style: Style = .neutral, showsBackground: Bool = false) {
         self.label = NSTextField(labelWithString: text)
         self.style = style
+        self.showsBackground = showsBackground
         super.init(frame: .zero)
         self.translatesAutoresizingMaskIntoConstraints = false
         setupLabel()
@@ -101,6 +153,14 @@ public final class MetadataBadge: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if showsBackground {
+            ReaderAppearance.neutralControlFill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+        }
     }
 
     private func setupLabel() {

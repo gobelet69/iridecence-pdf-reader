@@ -1,6 +1,22 @@
 import AppKit
 import Foundation
 
+/// Keep the selected tab readable across appearance changes without stealing keyboard focus.
+@MainActor
+private final class SettingsTabButton: NSButton {
+    var isSelectedTab = false {
+        didSet { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isSelectedTab {
+            ReaderAppearance.neutralControlFill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        }
+        super.draw(dirtyRect)
+    }
+}
+
 /// Native 5-tab macOS Settings window (`General`, `Reading`, `Workspace`, `Appearance`, `Advanced`)
 /// with vertical icon-above-label tab pills, live `SettingsManager` synchronization, and `Restore Defaults`.
 @MainActor
@@ -12,7 +28,7 @@ public final class SettingsWindowController: NSObject {
     public var onSettingsChanged: (() -> Void)?
     public var onIndexingChanged: (() -> Void)?
 
-    private var tabButtons: [NSButton] = []
+    private var tabButtons: [SettingsTabButton] = []
     private var tabPanes: [NSView] = []
 
     // Controls kept for refreshing on Restore Defaults
@@ -56,14 +72,14 @@ public final class SettingsWindowController: NSObject {
     }
 
     private func buildWindow() {
-        let rect = NSRect(x: 0, y: 0, width: 600, height: 450)
+        let rect = NSRect(x: 0, y: 0, width: 600, height: 400)
         let win = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        win.title = "Iridescence Settings"
+        win.title = "Settings"
         win.titlebarAppearsTransparent = true
         win.isReleasedWhenClosed = false
         win.isOpaque = false
@@ -93,7 +109,13 @@ public final class SettingsWindowController: NSObject {
 
         tabButtons.removeAll()
         for (idx, def) in tabDefs.enumerated() {
-            let btn = NSButton(title: def.title, target: self, action: #selector(tabButtonClicked(_:)))
+            let btn = SettingsTabButton()
+            btn.title = def.title
+            btn.target = self
+            btn.action = #selector(tabButtonClicked(_:))
+            btn.setButtonType(.momentaryPushIn)
+            btn.setAccessibilityLabel(def.title)
+            btn.setAccessibilityIdentifier("settings.tab.\(idx)")
             btn.tag = idx
             btn.bezelStyle = .recessed
             btn.isBordered = false
@@ -105,8 +127,6 @@ public final class SettingsWindowController: NSObject {
                 symbol.isTemplate = true
                 btn.image = symbol
             }
-            btn.wantsLayer = true
-            btn.layer?.cornerRadius = 8.0
             btn.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
                 btn.heightAnchor.constraint(equalToConstant: 48.0),
@@ -116,17 +136,15 @@ public final class SettingsWindowController: NSObject {
             tabBar.addArrangedSubview(btn)
         }
 
-        let divider = NSView()
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        let divider = NSBox()
+        divider.boxType = .separator
         divider.translatesAutoresizingMaskIntoConstraints = false
 
         let contentHost = NSView()
         contentHost.translatesAutoresizingMaskIntoConstraints = false
 
-        let footerDivider = NSView()
-        footerDivider.wantsLayer = true
-        footerDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+        let footerDivider = NSBox()
+        footerDivider.boxType = .separator
         footerDivider.translatesAutoresizingMaskIntoConstraints = false
 
         let restoreBtn = NSButton(title: "Restore Defaults", target: self, action: #selector(restoreDefaultsClicked(_:)))
@@ -197,11 +215,9 @@ public final class SettingsWindowController: NSObject {
             let selected = (i == clamped)
             btn.contentTintColor = selected ? .labelColor : .secondaryLabelColor
             btn.font = .systemFont(ofSize: 11.0, weight: selected ? .semibold : .medium)
-            btn.layer?.backgroundColor = selected
-                ? NSColor.labelColor.withAlphaComponent(0.09).cgColor
-                : NSColor.clear.cgColor
+            btn.isSelectedTab = selected
+            btn.setAccessibilityValue(selected ? 1 : 0)
         }
-        if clamped < tabButtons.count { window?.makeFirstResponder(tabButtons[clamped]) }
     }
 
     @objc private func tabButtonClicked(_ sender: NSButton) {
@@ -209,6 +225,20 @@ public final class SettingsWindowController: NSObject {
     }
 
     // MARK: - Tab Pane Builders
+
+    private func makeCheckbox(_ title: String) -> NSButton {
+        let button = NSButton(title: title, target: self, action: #selector(settingChanged(_:)))
+        button.setButtonType(.toggle)
+        button.isBordered = false
+        button.imagePosition = .imageLeading
+        button.alignment = .natural
+        button.image = NSImage(systemSymbolName: "square", accessibilityDescription: nil)
+        button.alternateImage = NSImage(systemSymbolName: "checkmark.square", accessibilityDescription: nil)
+        button.contentTintColor = .labelColor
+        button.setAccessibilityRole(.checkBox)
+        button.setAccessibilityLabel(title)
+        return button
+    }
 
     private func makeSectionHeader(_ title: String) -> NSTextField {
         let lbl = NSTextField(labelWithString: title)
@@ -233,10 +263,10 @@ public final class SettingsWindowController: NSObject {
 
         stack.addArrangedSubview(makeSectionHeader("Startup & Documents"))
 
-        let c1 = NSButton(checkboxWithTitle: "Restore previous session on launch", target: self, action: #selector(settingChanged(_:)))
-        let c2 = NSButton(checkboxWithTitle: "Remember recent files and workspaces", target: self, action: #selector(settingChanged(_:)))
-        let c3 = NSButton(checkboxWithTitle: "Allow reopening recently closed tabs (⇧⌘T)", target: self, action: #selector(settingChanged(_:)))
-        let c4 = NSButton(checkboxWithTitle: "Open documents in a new tab by default", target: self, action: #selector(settingChanged(_:)))
+        let c1 = makeCheckbox("Restore previous session on launch")
+        let c2 = makeCheckbox("Remember recent files and workspaces")
+        let c3 = makeCheckbox("Allow reopening recently closed tabs (⇧⌘T)")
+        let c4 = makeCheckbox("Open documents in a new tab by default")
 
         chkRestoreSession = c1
         chkRememberRecents = c2
@@ -286,7 +316,7 @@ public final class SettingsWindowController: NSObject {
         hlRow.addArrangedSubview(segHL)
         stack.addArrangedSubview(hlRow)
 
-        let cPos = NSButton(checkboxWithTitle: "Restore last reading page and zoom factor per document", target: self, action: #selector(settingChanged(_:)))
+        let cPos = makeCheckbox("Restore last reading page and zoom factor per document")
         chkRestorePos = cPos
         stack.addArrangedSubview(cPos)
 
@@ -301,11 +331,11 @@ public final class SettingsWindowController: NSObject {
 
         stack.addArrangedSubview(makeSectionHeader("Workspace Explorer & Indexing"))
 
-        let c1 = NSButton(checkboxWithTitle: "Automatically reveal active PDF in Workspace sidebar", target: self, action: #selector(settingChanged(_:)))
-        let c2 = NSButton(checkboxWithTitle: "Show hidden files and dot-directories in Explorer", target: self, action: #selector(settingChanged(_:)))
-        let c3 = NSButton(checkboxWithTitle: "Index workspace PDFs for text search", target: self, action: #selector(settingChanged(_:)))
-        let c4 = NSButton(checkboxWithTitle: "Reopen the last PDF in each workspace", target: self, action: #selector(settingChanged(_:)))
-        let c5 = NSButton(checkboxWithTitle: "Restore previously open workspace tabs", target: self, action: #selector(settingChanged(_:)))
+        let c1 = makeCheckbox("Automatically reveal active PDF in Workspace sidebar")
+        let c2 = makeCheckbox("Show hidden files and dot-directories in Explorer")
+        let c3 = makeCheckbox("Index workspace PDFs for text search")
+        let c4 = makeCheckbox("Reopen the last PDF in each workspace")
+        let c5 = makeCheckbox("Restore previously open workspace tabs")
         chkRestoreWorkspaceDocument = c4
         chkRestoreWorkspaceTabs = c5
 
@@ -339,7 +369,7 @@ public final class SettingsWindowController: NSObject {
         appRow.addArrangedSubview(segApp)
         stack.addArrangedSubview(appRow)
 
-        let cGlass = NSButton(checkboxWithTitle: "Enable native Liquid Glass translucency in sidebars and panels", target: self, action: #selector(settingChanged(_:)))
+        let cGlass = makeCheckbox("Enable native Liquid Glass translucency in sidebars and panels")
         chkLiquidGlass = cGlass
         stack.addArrangedSubview(cGlass)
         stack.addArrangedSubview(makeDescriptionLabel("Automatically respects macOS Reduce Transparency and Increase Contrast accessibility settings."))
@@ -354,7 +384,7 @@ public final class SettingsWindowController: NSObject {
 
         stack.addArrangedSubview(makeSectionHeader("Vision OCR & Diagnostics"))
 
-        let cOcr = NSButton(checkboxWithTitle: "Automatically copy extracted OCR text to clipboard", target: self, action: #selector(settingChanged(_:)))
+        let cOcr = makeCheckbox("Automatically copy extracted OCR text to clipboard")
         chkAutoCopyOcr = cOcr
         stack.addArrangedSubview(cOcr)
 

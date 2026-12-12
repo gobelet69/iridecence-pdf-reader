@@ -220,7 +220,7 @@ public final class SettingsManager: @unchecked Sendable {
         case 3:
             return NSColor(srgbRed: 0.98, green: 0.50, blue: 0.75, alpha: 0.45) // Pink
         case 4:
-            return ReaderAppearance.signalOrange.withAlphaComponent(0.45)
+            return NSColor(srgbRed: 1, green: 120 / 255.0, blue: 56 / 255.0, alpha: 0.45)
         default:
             return NSColor(srgbRed: 1.0, green: 0.92, blue: 0.23, alpha: 0.45)  // Yellow
         }

@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import PDFKit
 
-/// Custom thumbnail card cell that draws an system-accent frame and page marker
+/// Thumbnail card with a neutral frame and page marker
 /// ONLY for the currently active page, while keeping unselected page numbers clean and unhighlighted.
 @MainActor
 private final class ThumbnailPageCardView: NSView {
@@ -37,7 +37,7 @@ private final class ThumbnailPageCardView: NSView {
         addSubview(pageLabel)
 
         NSLayoutConstraint.activate([
-            imageView.topAnchor.constraint(equalTo: topAnchor, constant: 10.0),
+            imageView.topAnchor.constraint(equalTo: topAnchor, constant: 4.0),
             imageView.centerXAnchor.constraint(equalTo: centerXAnchor),
             imageView.widthAnchor.constraint(equalToConstant: 106.0),
             imageView.heightAnchor.constraint(equalToConstant: 136.0),
@@ -52,7 +52,7 @@ private final class ThumbnailPageCardView: NSView {
     private func updateLabelStyle() {
         if isCurrentPage {
             pageLabel.font = .monospacedDigitSystemFont(ofSize: 11.0, weight: .bold)
-            pageLabel.textColor = .alternateSelectedControlTextColor
+            pageLabel.textColor = .white
         } else {
             pageLabel.font = .monospacedDigitSystemFont(ofSize: 11.0, weight: .medium)
             pageLabel.textColor = .secondaryLabelColor
@@ -68,11 +68,10 @@ private final class ThumbnailPageCardView: NSView {
         let framePath = NSBezierPath(roundedRect: frameRect, xRadius: 6.0, yRadius: 6.0)
 
         if isCurrentPage {
-            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            NSColor.controlAccentColor.withAlphaComponent(isDark ? 0.22 : 0.12).setFill()
+            ReaderAppearance.neutralControlFill.setFill()
             framePath.fill()
 
-            NSColor.controlAccentColor.setStroke()
+            ReaderAppearance.thumbnailOutline.setStroke()
             framePath.lineWidth = 2
             framePath.stroke()
 
@@ -86,7 +85,7 @@ private final class ThumbnailPageCardView: NSView {
                 height: labelFrame.height + 4.0
             )
             let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: pillRect.height * 0.5, yRadius: pillRect.height * 0.5)
-            NSColor.controlAccentColor.setFill()
+            ReaderAppearance.thumbnailBadge.setFill()
             pillPath.fill()
         } else if isHovered {
             NSColor.secondaryLabelColor.withAlphaComponent(0.06).setFill()
@@ -119,7 +118,7 @@ private final class ThumbnailTableRowView: NSTableRowView {
 }
 
 /// Replaces `PDFThumbnailView` in the right inspector with a lazy-cached, unambiguous page thumbnail list
-/// where only the active page displays a system-accent selection ring and highlighted page number pill.
+/// where only the active page displays a selection ring and highlighted page number pill.
 @MainActor
 public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     public let scrollView: NSScrollView
@@ -154,10 +153,10 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
         tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         tableView.headerView = nil
         tableView.backgroundColor = .clear
-        tableView.rowHeight = 176.0
+        tableView.rowHeight = 164.0
         tableView.style = .plain
         tableView.selectionHighlightStyle = .none
-        tableView.intercellSpacing = NSSize(width: 0, height: 4)
+        tableView.intercellSpacing = NSSize(width: 0, height: 12)
         tableView.delegate = self
         tableView.dataSource = self
         tableView.target = self
@@ -172,6 +171,8 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
         tableView.addTrackingArea(trackingArea)
 
         scrollView.hasVerticalScroller = true
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         scrollView.documentView = tableView
         scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -229,7 +230,7 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
         if let reused = tableView.makeView(withIdentifier: id, owner: self) as? ThumbnailPageCardView {
             card = reused
         } else {
-            card = ThumbnailPageCardView(frame: NSRect(x: 0, y: 0, width: 210, height: 176))
+            card = ThumbnailPageCardView(frame: NSRect(x: 0, y: 0, width: 210, height: tableView.rowHeight))
             card.identifier = id
         }
 

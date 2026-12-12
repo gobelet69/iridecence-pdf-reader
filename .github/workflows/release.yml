@@ -34,7 +34,7 @@ jobs:
       - name: Validate release version alignment
         run: |
           set -euo pipefail
-          RELEASE_VERSION="2.1.0"
+          RELEASE_VERSION="2.2.0"
           REF_NAME="${{ github.ref_name }}"
           if [[ "$REF_NAME" == v* ]]; then
             TAG_VERSION="${REF_NAME#v}"
@@ -109,11 +109,12 @@ jobs:
           ## Iridescence PDF Reader ${{ github.ref_name }}
 
           ### What's new
-          - Reopen the last PDF and restore tabs per workspace, with separate preferences.
-          - Search the current PDF, folder, or workspace and open matching pages.
-          - Open a folder as a new workspace from the sidebar.
-          - Resize sidebars more easily and start with the inspector closed.
-          - Improve command-palette responsiveness, search results, and iCloud indicators.
+          - Redesigned the Library home, reader toolbar, and inspector in light and dark mode.
+          - Added a compact 40-point reading toolbar with navigation, zoom, markup, and inline page status.
+          - The workspace picker marks the current folder and keeps recent workspaces one click away.
+          - Improved controls and keyboard focus in Settings.
+          - Save PDF annotation additions and deletions directly to the original when writable, with conflict protection.
+          - Updated the macOS app icon.
 
           ### Installation
           This release is ad-hoc signed and is not notarized by Apple. macOS Gatekeeper may reject it; review your macOS security settings before opening it.

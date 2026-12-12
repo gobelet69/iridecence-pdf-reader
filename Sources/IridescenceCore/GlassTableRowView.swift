@@ -10,6 +10,8 @@ public final class GlassTableRowView: NSTableRowView {
     var marksActiveDocument = false {
         didSet { if oldValue != marksActiveDocument { needsDisplay = true } }
     }
+    var usesNeutralSelection = false
+
     public var isHovered: Bool = false {
         didSet {
             if oldValue != isHovered {
@@ -45,7 +47,7 @@ public final class GlassTableRowView: NSTableRowView {
     }
 
     public override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected, !marksActiveDocument, bounds.width > 12, bounds.height > 4 else { return }
+        guard isSelected, !marksActiveDocument, !usesNeutralSelection, bounds.width > 12, bounds.height > 4 else { return }
         ReaderAppearance.drawSelection(in: capsuleRect(), radius: UIConstants.radiusRow,
                                        emphasized: isEmphasized && window?.isKeyWindow == true)
     }
@@ -53,11 +55,16 @@ public final class GlassTableRowView: NSTableRowView {
     public override func drawBackground(in dirtyRect: NSRect) {
         guard bounds.width > 12, bounds.height > 4 else { return }
         let inset = capsuleRect()
-        if marksActiveDocument {
-            ReaderAppearance.workspaceSelection.setFill()
-            NSBezierPath(roundedRect: inset, xRadius: 6, yRadius: 6).fill()
-            ReaderAppearance.signalOrange.setFill()
-            NSBezierPath(ovalIn: NSRect(x: inset.minX + 4, y: inset.midY - 2, width: 4, height: 4)).fill()
+        if usesNeutralSelection && isSelected {
+            let path = NSBezierPath(roundedRect: inset, xRadius: UIConstants.radiusRow, yRadius: UIConstants.radiusRow)
+            ReaderAppearance.neutralControlFill.setFill()
+            path.fill()
+            if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+                NSColor.secondaryLabelColor.setStroke()
+                path.stroke()
+            }
+        } else if marksActiveDocument {
+            ReaderAppearance.drawActiveControl(in: inset, radius: 6, pixel: 1 / (window?.backingScaleFactor ?? 1))
         } else if isHovered && !isSelected {
             ReaderAppearance.drawHover(in: inset, radius: UIConstants.radiusRow)
         }

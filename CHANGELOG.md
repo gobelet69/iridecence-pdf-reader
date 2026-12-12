@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.2.0] - 2026-12-12
+
+- Redesigned the Library home, reader toolbar, and inspector in light and dark mode.
+- Added a compact 40-point reading toolbar with navigation, zoom, markup, and inline page status.
+- The workspace picker marks the current folder and keeps recent workspaces one click away.
+- Improved controls and keyboard focus in Settings.
+- Save PDF annotation additions and deletions directly to the original when writable, with conflict protection.
+- Updated the macOS app icon.
+
 ## [2.1.0] - 2026-12-11
 
 ### Added

@@ -2,13 +2,19 @@ import AppKit
 import Foundation
 @preconcurrency import Dispatch
 
+/// Keep the decorative subviews inside the button's single hit target.
+private final class WorkspaceHeaderButton: NSButton {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+}
+
 @MainActor
 public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     public let outlineView: NSOutlineView
     public let scrollView: NSScrollView
     public let containerView: NSVisualEffectView
     public let headerLabel: NSTextField
-    public var onShowLibrary: (() -> Void)?
     public var onChooseWorkspace: (() -> Void)?
     public let emptyStateView: EmptyStateView
 
@@ -17,6 +23,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
     public var onOpenFolderAsWorkspace: ((URL) -> Void)?
     public var onRequestICloudDownload: ((URL) -> Void)?
 
+    private let workspaceHeader = WorkspaceHeaderButton()
     private var activeDocumentKey: String?
     private let hoverCoordinator = HoverCoordinator()
     private var suppressSelectionCallback = false
@@ -94,36 +101,38 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
             object: scrollView.contentView
         )
 
-        let homeButton = NSButton(image: NSImage(systemSymbolName: "house", accessibilityDescription: "Library Home")
-                                  ?? NSImage(), target: self, action: #selector(showLibrary(_:)))
-        homeButton.bezelStyle = .toolbar
-        homeButton.isBordered = false
-        homeButton.toolTip = "Library Home"
-        homeButton.translatesAutoresizingMaskIntoConstraints = false
-
-        let header = NSView()
+        let header = workspaceHeader
+        header.title = ""
+        header.bezelStyle = .toolbar
+        header.isBordered = false
+        header.target = self
+        header.action = #selector(showWorkspaces(_:))
+        header.toolTip = "Switch Workspace"
+        header.setAccessibilityElement(true)
+        header.setAccessibilityRole(.button)
+        header.setAccessibilityLabel("Switch Workspace")
+        header.setAccessibilityValue(headerLabel.stringValue)
         header.translatesAutoresizingMaskIntoConstraints = false
-        let workspaceButton = NSButton(image: NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Switch Workspace")
-                                       ?? NSImage(), target: self, action: #selector(showWorkspaces(_:)))
-        workspaceButton.bezelStyle = .toolbar
-        workspaceButton.isBordered = false
-        workspaceButton.contentTintColor = ReaderAppearance.petroleum
-        workspaceButton.toolTip = "Switch Workspace"
-        workspaceButton.translatesAutoresizingMaskIntoConstraints = false
+
+        let workspaceIcon = NSImageView(image: NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
+                                        ?? NSImage())
+        workspaceIcon.contentTintColor = .secondaryLabelColor
+        workspaceIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
 
         headerLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         headerLabel.lineBreakMode = .byTruncatingTail
         headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        headerLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let chooser = NSButton(image: NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: "Switch Workspace")
-                               ?? NSImage(), target: self, action: #selector(showWorkspaces(_:)))
-        chooser.bezelStyle = .toolbar
-        chooser.isBordered = false
+        let chooser = NSImageView(image: NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)
+                                  ?? NSImage())
         chooser.contentTintColor = .secondaryLabelColor
         chooser.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .medium)
-        chooser.toolTip = "Switch Workspace"
-        chooser.translatesAutoresizingMaskIntoConstraints = false
+
+        for view in [workspaceIcon, headerLabel, chooser] {
+            view.setAccessibilityElement(false)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(view)
+        }
 
         let separator = NSBox()
         separator.boxType = .separator
@@ -139,16 +148,9 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         browser.translatesAutoresizingMaskIntoConstraints = false
         ReaderAppearance.applyPanelBackground(to: browser, color: ReaderAppearance.panel)
         containerView.addSubview(browser)
-        containerView.addSubview(homeButton)
         [header, separator, scrollView, emptyStateView].forEach { browser.addSubview($0) }
-        [workspaceButton, headerLabel, chooser].forEach { header.addSubview($0) }
 
         NSLayoutConstraint.activate([
-            homeButton.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -12),
-            homeButton.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 8),
-            homeButton.widthAnchor.constraint(equalToConstant: 28),
-            homeButton.heightAnchor.constraint(equalToConstant: 28),
-
             browser.topAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.topAnchor),
             browser.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
             browser.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
@@ -159,14 +161,16 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
             header.trailingAnchor.constraint(equalTo: browser.trailingAnchor),
             header.heightAnchor.constraint(equalToConstant: 36),
 
-            workspaceButton.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
-            workspaceButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            workspaceButton.widthAnchor.constraint(equalToConstant: 20),
-            headerLabel.leadingAnchor.constraint(equalTo: workspaceButton.trailingAnchor, constant: 4),
+            workspaceIcon.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
+            workspaceIcon.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            workspaceIcon.widthAnchor.constraint(equalToConstant: 20),
+            workspaceIcon.heightAnchor.constraint(equalToConstant: 20),
+            headerLabel.leadingAnchor.constraint(equalTo: workspaceIcon.trailingAnchor, constant: 4),
             headerLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             chooser.leadingAnchor.constraint(equalTo: headerLabel.trailingAnchor, constant: 2),
             chooser.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             chooser.widthAnchor.constraint(equalToConstant: 18),
+            chooser.heightAnchor.constraint(equalToConstant: 18),
             chooser.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -12),
 
             separator.topAnchor.constraint(equalTo: header.bottomAnchor),
@@ -186,28 +190,35 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         ])
     }
 
-    @objc private func showLibrary(_ sender: Any?) {
-        onShowLibrary?()
+    @objc private func showWorkspaces(_ sender: NSButton) {
+        let recent = UserDefaults.standard.stringArray(forKey: SettingsKeys.recentWorkspaces) ?? []
+        workspaceMenu(recent: recent).popUp(positioning: nil, at: NSPoint(x: 10, y: sender.bounds.minY), in: sender)
     }
 
-    @objc private func showWorkspaces(_ sender: NSButton) {
+    func workspaceMenu(recent: [String]) -> NSMenu {
         let menu = NSMenu(title: "Workspaces")
-        let current = rootNode.map { UIConstants.canonicalPath($0.path) }
-        let recent = UserDefaults.standard.stringArray(forKey: SettingsKeys.recentWorkspaces) ?? []
-        for path in recent where UIConstants.canonicalPath(path) != current {
-            let item = menu.addItem(withTitle: URL(fileURLWithPath: path).lastPathComponent,
+        let currentPath = rootNode?.path
+        let currentKey = currentPath.map(UIConstants.canonicalPath)
+        let otherPaths = recent.filter { UIConstants.canonicalPath($0) != currentKey }
+        let paths = (currentPath.map { [$0] } ?? []) + otherPaths
+        for path in paths {
+            let isCurrent = path == currentPath
+            let name = isCurrent ? headerLabel.stringValue : URL(fileURLWithPath: path).lastPathComponent
+            let item = menu.addItem(withTitle: name,
                                     action: #selector(openRecentWorkspace(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = path
             item.toolTip = path
+            item.state = isCurrent ? .on : .off
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addItem(withTitle: "Open Workspace…", action: #selector(chooseWorkspace(_:)), keyEquivalent: "").target = self
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
+        return menu
     }
 
     @objc private func openRecentWorkspace(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
+        guard UIConstants.canonicalPath(path) != rootNode.map({ UIConstants.canonicalPath($0.path) }) else { return }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
             chooseWorkspace(sender)
@@ -225,6 +236,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         hoverCoordinator.clear(in: outlineView)
         let folderName = rootURL.lastPathComponent.isEmpty ? "WORKSPACE" : rootURL.lastPathComponent
         headerLabel.stringValue = folderName
+        workspaceHeader.setAccessibilityValue(folderName)
 
         let root = WorkspaceNode(
             name: rootURL.lastPathComponent,
@@ -564,7 +576,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
                 case .failed:
                     return ("exclamationmark.icloud.fill", .systemRed, "iCloud download failed — Click to retry")
                 case .unavailable:
-                    return ("xmark.icloud.fill", .systemOrange, "File unavailable")
+                    return ("xmark.icloud.fill", .secondaryLabelColor, "File unavailable")
                 default:
                     return ("icloud", .secondaryLabelColor, "")
                 }

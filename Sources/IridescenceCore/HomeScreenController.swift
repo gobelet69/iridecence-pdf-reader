@@ -32,31 +32,19 @@ public enum HomeSidebarItem: Int, CaseIterable {
 
     public var symbolName: String {
         switch self {
-        case .home: return "sparkles.rectangle.stack.fill"
-        case .continueReading: return "book.pages.fill"
-        case .recent: return "clock.fill"
-        case .favorites: return "star.fill"
-        case .localFiles: return "folder.fill"
-        case .iCloudDrive: return "icloud.fill"
-        case .workspaces: return "square.grid.2x2.fill"
+        case .home: return "house"
+        case .continueReading: return "book"
+        case .recent: return "clock"
+        case .favorites: return "star"
+        case .localFiles: return "folder"
+        case .iCloudDrive: return "icloud"
+        case .workspaces: return "square.grid.2x2"
         default: return ""
         }
     }
 
     public var iconColor: NSColor { .secondaryLabelColor }
 
-    public var subtitleDescription: String {
-        switch self {
-        case .home: return "Recent documents, reading sessions, and quick workspace access"
-        case .continueReading: return "Pick up right where you left off in your active PDFs"
-        case .recent: return "Recently opened PDF documents"
-        case .favorites: return "Starred documents for one-click access"
-        case .localFiles: return "Documents stored locally on your Mac"
-        case .iCloudDrive: return "Documents synced via iCloud Drive"
-        case .workspaces: return "Recent folders and project workspaces"
-        default: return ""
-        }
-    }
 }
 
 public struct HomeDocumentEntry: Sendable, Equatable {
@@ -103,14 +91,13 @@ private final class HomeRowIconBadgeView: NSView {
 /// Native source list and document list with a compact heading,
 /// search filter, `Open Folder…` and `Open PDF…` buttons, and rich document/workspace rows.
 @MainActor
-public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSMenuDelegate {
+public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
     public let splitViewController: NSSplitViewController
     public let sidebarOutlineView: NSOutlineView
     public let documentTableView: NSTableView
     public let documentScrollView: NSScrollView
     public let sectionTitleLabel: NSTextField
-    public let sectionSubtitleLabel: NSTextField
-    public let filterField: NSTextField
+    public let filterField: NSSearchField
     public let emptyStateView: EmptyStateView
 
     public private(set) var activeCategory: HomeSidebarItem = .home
@@ -127,12 +114,11 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
 
     public override init() {
         self.splitViewController = NSSplitViewController()
-        self.sidebarOutlineView = NSOutlineView(frame: NSRect(x: 0, y: 0, width: 210, height: 560))
+        self.sidebarOutlineView = NSOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 560))
         self.documentTableView = NSTableView(frame: NSRect(x: 0, y: 0, width: 660, height: 480))
         self.documentScrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 660, height: 480))
-        self.sectionTitleLabel = NSTextField(labelWithString: "Iridescence")
-        self.sectionSubtitleLabel = NSTextField(labelWithString: HomeSidebarItem.home.subtitleDescription)
-        self.filterField = NSTextField(string: "")
+        self.sectionTitleLabel = NSTextField(labelWithString: "")
+        self.filterField = NSSearchField()
         self.emptyStateView = EmptyStateView(
             symbolName: "doc.richtext",
             title: "Welcome to Iridescence PDF Reader",
@@ -147,10 +133,15 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         splitViewController
     }
 
+    func toggleSidebar() {
+        guard let sidebar = splitViewController.splitViewItems.first else { return }
+        sidebar.isCollapsed.toggle()
+    }
+
     private func setupLayout() {
         // 1. Native source list
         let sidebarCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("HomeSidebarCol"))
-        sidebarCol.width = 190.0
+        sidebarCol.width = 240
         sidebarCol.resizingMask = .autoresizingMask
         sidebarOutlineView.addTableColumn(sidebarCol)
         sidebarOutlineView.outlineTableColumn = sidebarCol
@@ -165,22 +156,23 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         sidebarOutlineView.target = self
         sidebarOutlineView.action = #selector(sidebarClicked(_:))
 
-        let sidebarScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 210, height: 560))
+        let sidebarScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 560))
         sidebarScroll.hasVerticalScroller = false
         sidebarScroll.documentView = sidebarOutlineView
         sidebarScroll.drawsBackground = false
         sidebarScroll.translatesAutoresizingMaskIntoConstraints = false
 
-        let sidebarEffect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 210, height: 600))
+        let sidebarEffect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
         sidebarEffect.material = .sidebar
         sidebarEffect.blendingMode = .behindWindow
         sidebarEffect.state = .followsWindowActiveState
 
+        ReaderAppearance.applyPanelBackground(to: sidebarEffect, color: ReaderAppearance.panel.withAlphaComponent(0.82))
         sidebarEffect.addSubview(sidebarScroll)
 
         NSLayoutConstraint.activate([
 
-            sidebarScroll.topAnchor.constraint(equalTo: sidebarEffect.topAnchor, constant: 40.0),
+            sidebarScroll.topAnchor.constraint(equalTo: sidebarEffect.safeAreaLayoutGuide.topAnchor, constant: 8),
             sidebarScroll.leadingAnchor.constraint(equalTo: sidebarEffect.leadingAnchor),
             sidebarScroll.trailingAnchor.constraint(equalTo: sidebarEffect.trailingAnchor),
             sidebarScroll.bottomAnchor.constraint(equalTo: sidebarEffect.bottomAnchor)
@@ -200,31 +192,31 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         rightEffect.material = .underWindowBackground
         rightEffect.blendingMode = .behindWindow
         rightEffect.state = .followsWindowActiveState
+        ReaderAppearance.applyPanelBackground(to: rightEffect, color: ReaderAppearance.canvas)
 
+        let listHeader = NSView()
+        listHeader.translatesAutoresizingMaskIntoConstraints = false
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
 
-        let heroCard = NSView()
-        heroCard.translatesAutoresizingMaskIntoConstraints = false
-        let emblem = DocumentEmblemView(size: 38.0)
-
-        sectionTitleLabel.font = .systemFont(ofSize: 20, weight: .semibold)
+        sectionTitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         sectionTitleLabel.textColor = .labelColor
         sectionTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        sectionSubtitleLabel.font = .systemFont(ofSize: 12.0, weight: .regular)
-        sectionSubtitleLabel.textColor = .secondaryLabelColor
-        sectionSubtitleLabel.lineBreakMode = .byTruncatingTail
-        sectionSubtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        sectionSubtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        sectionTitleLabel.lineBreakMode = .byTruncatingTail
+        sectionTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         filterField.placeholderString = "Filter documents…"
         filterField.controlSize = .regular
         filterField.font = .systemFont(ofSize: 12.0)
-        filterField.bezelStyle = .roundedBezel
         filterField.delegate = self
-        filterField.translatesAutoresizingMaskIntoConstraints = false
+        filterField.setAccessibilityLabel("Filter documents")
 
-        let openFolderBtn = NSButton(title: " Open Folder…", target: self, action: #selector(openFolderClicked(_:)))
+        let openFolderBtn = NSButton(title: "Open Folder…", target: self, action: #selector(openFolderClicked(_:)))
         openFolderBtn.bezelStyle = .rounded
+        openFolderBtn.controlSize = .regular
+        openFolderBtn.setAccessibilityIdentifier("home.openFolder")
         openFolderBtn.imagePosition = .imageLeading
         if let fImg = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: "Open Workspace Folder") {
             openFolderBtn.image = fImg
@@ -232,8 +224,11 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         }
         openFolderBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        let openPDFBtn = NSButton(title: " Open PDF…", target: self, action: #selector(openPDFClicked(_:)))
+        let openPDFBtn = NSButton(title: "Open PDF…", target: self, action: #selector(openPDFClicked(_:)))
         openPDFBtn.bezelStyle = .rounded
+        openPDFBtn.controlSize = .regular
+        openPDFBtn.bezelColor = ReaderAppearance.neutralControlFill
+        openPDFBtn.setAccessibilityIdentifier("home.openPDF")
         openPDFBtn.keyEquivalent = "\r"
         openPDFBtn.imagePosition = .imageLeading
         if let pImg = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: "Open PDF Document") {
@@ -248,9 +243,9 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         documentTableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         documentTableView.headerView = nil
         documentTableView.backgroundColor = .clear
-        documentTableView.rowHeight = 46.0
-        documentTableView.style = .inset
-        documentTableView.intercellSpacing = NSSize(width: 0, height: 3)
+        documentTableView.rowHeight = 52
+        documentTableView.style = .plain
+        documentTableView.intercellSpacing = .zero
         documentTableView.delegate = self
         documentTableView.dataSource = self
         documentTableView.target = self
@@ -282,52 +277,42 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             object: documentScrollView.contentView
         )
 
-        rightEffect.addSubview(heroCard)
-        rightEffect.addSubview(emblem)
-        rightEffect.addSubview(sectionTitleLabel)
-        rightEffect.addSubview(sectionSubtitleLabel)
-        rightEffect.addSubview(filterField)
-        rightEffect.addSubview(openFolderBtn)
-        rightEffect.addSubview(openPDFBtn)
-        rightEffect.addSubview(documentScrollView)
-        rightEffect.addSubview(emptyStateView)
+        for view in [sectionTitleLabel, openPDFBtn, openFolderBtn] {
+            listHeader.addSubview(view)
+        }
+        for view in [listHeader, separator, documentScrollView, emptyStateView] {
+            rightEffect.addSubview(view)
+        }
 
         NSLayoutConstraint.activate([
+            listHeader.topAnchor.constraint(equalTo: rightEffect.safeAreaLayoutGuide.topAnchor, constant: 12),
+            listHeader.leadingAnchor.constraint(equalTo: rightEffect.leadingAnchor, constant: 32),
+            listHeader.trailingAnchor.constraint(equalTo: rightEffect.trailingAnchor, constant: -32),
+            listHeader.heightAnchor.constraint(equalToConstant: 32),
 
-            heroCard.topAnchor.constraint(equalTo: rightEffect.topAnchor, constant: 20),
-            heroCard.leadingAnchor.constraint(equalTo: rightEffect.leadingAnchor, constant: 20),
-            heroCard.trailingAnchor.constraint(equalTo: rightEffect.trailingAnchor, constant: -20),
-            heroCard.heightAnchor.constraint(equalToConstant: 108),
+            sectionTitleLabel.centerYAnchor.constraint(equalTo: listHeader.centerYAnchor),
+            sectionTitleLabel.leadingAnchor.constraint(equalTo: listHeader.leadingAnchor),
+            sectionTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: openPDFBtn.leadingAnchor, constant: -16),
 
-            emblem.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor),
-            emblem.topAnchor.constraint(equalTo: heroCard.topAnchor, constant: 8),
-            emblem.widthAnchor.constraint(equalToConstant: 32),
-            emblem.heightAnchor.constraint(equalToConstant: 32),
-            sectionTitleLabel.topAnchor.constraint(equalTo: heroCard.topAnchor, constant: 4),
-            sectionTitleLabel.leadingAnchor.constraint(equalTo: emblem.trailingAnchor, constant: 12),
-            sectionTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: heroCard.trailingAnchor),
-            sectionSubtitleLabel.topAnchor.constraint(equalTo: sectionTitleLabel.bottomAnchor, constant: 4),
-            sectionSubtitleLabel.leadingAnchor.constraint(equalTo: sectionTitleLabel.leadingAnchor),
-            sectionSubtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: heroCard.trailingAnchor),
+            openFolderBtn.centerYAnchor.constraint(equalTo: listHeader.centerYAnchor),
+            openFolderBtn.trailingAnchor.constraint(equalTo: listHeader.trailingAnchor),
+            openPDFBtn.centerYAnchor.constraint(equalTo: openFolderBtn.centerYAnchor),
+            openPDFBtn.trailingAnchor.constraint(equalTo: openFolderBtn.leadingAnchor, constant: -8),
 
-            openPDFBtn.topAnchor.constraint(equalTo: heroCard.topAnchor, constant: 68),
-            openPDFBtn.leadingAnchor.constraint(equalTo: heroCard.leadingAnchor),
-            openFolderBtn.centerYAnchor.constraint(equalTo: openPDFBtn.centerYAnchor),
-            openFolderBtn.leadingAnchor.constraint(equalTo: openPDFBtn.trailingAnchor, constant: 8),
-            filterField.centerYAnchor.constraint(equalTo: openPDFBtn.centerYAnchor),
-            filterField.trailingAnchor.constraint(equalTo: heroCard.trailingAnchor),
-            filterField.leadingAnchor.constraint(greaterThanOrEqualTo: openFolderBtn.trailingAnchor, constant: 12),
-            filterField.widthAnchor.constraint(equalToConstant: 148),
+            separator.topAnchor.constraint(equalTo: listHeader.bottomAnchor, constant: 8),
+            separator.leadingAnchor.constraint(equalTo: listHeader.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: listHeader.trailingAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1),
 
-            documentScrollView.topAnchor.constraint(equalTo: heroCard.bottomAnchor, constant: 10.0),
-            documentScrollView.leadingAnchor.constraint(equalTo: rightEffect.leadingAnchor, constant: 10.0),
-            documentScrollView.trailingAnchor.constraint(equalTo: rightEffect.trailingAnchor, constant: -10.0),
-            documentScrollView.bottomAnchor.constraint(equalTo: rightEffect.bottomAnchor, constant: -12.0),
+            documentScrollView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 8),
+            documentScrollView.leadingAnchor.constraint(equalTo: listHeader.leadingAnchor),
+            documentScrollView.trailingAnchor.constraint(equalTo: listHeader.trailingAnchor),
+            documentScrollView.bottomAnchor.constraint(equalTo: rightEffect.bottomAnchor, constant: -12),
 
-            emptyStateView.topAnchor.constraint(equalTo: heroCard.bottomAnchor, constant: 10.0),
-            emptyStateView.leadingAnchor.constraint(equalTo: rightEffect.leadingAnchor, constant: 24.0),
-            emptyStateView.trailingAnchor.constraint(equalTo: rightEffect.trailingAnchor, constant: -24.0),
-            emptyStateView.bottomAnchor.constraint(equalTo: rightEffect.bottomAnchor, constant: -24.0)
+            emptyStateView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 8),
+            emptyStateView.leadingAnchor.constraint(equalTo: listHeader.leadingAnchor),
+            emptyStateView.trailingAnchor.constraint(equalTo: listHeader.trailingAnchor),
+            emptyStateView.bottomAnchor.constraint(equalTo: rightEffect.bottomAnchor, constant: -24)
         ])
 
         let rightVC = NSViewController()
@@ -346,8 +331,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
 
     public func refreshContent() {
         tableHover.clear(in: documentTableView)
-        sectionTitleLabel.stringValue = activeCategory == .home ? "Iridescence" : activeCategory.title
-        sectionSubtitleLabel.stringValue = activeCategory.subtitleDescription
+        sectionTitleLabel.stringValue = activeCategory == .home ? "Recent Activity" : activeCategory.title
 
         // Keep active sidebar category selected visually
         if let activeRow = HomeSidebarItem.allCases.firstIndex(of: activeCategory) {
@@ -539,7 +523,9 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
     }
 
     public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        GlassTableRowView()
+        let row = GlassTableRowView()
+        row.usesNeutralSelection = true
+        return row
     }
 
     public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -572,6 +558,8 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         let titleField = NSTextField(labelWithString: cat.title)
         titleField.font = .systemFont(ofSize: 13.0, weight: isSelected ? .semibold : .medium)
         titleField.textColor = .labelColor
+        titleField.lineBreakMode = .byTruncatingTail
+        titleField.toolTip = cat.title
         titleField.translatesAutoresizingMaskIntoConstraints = false
 
         cell.addSubview(iconView)
@@ -635,19 +623,19 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         guard row >= 0, row < displayedEntries.count else { return nil }
         let entry = displayedEntries[row]
 
-        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 46))
+        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 52))
 
         let iconBadge = HomeRowIconBadgeView(frame: NSRect(x: 0, y: 0, width: 32, height: 32))
         let sym: String
         let tint: NSColor
         if entry.isWorkspaceFolder {
-            sym = "folder.fill"
+            sym = "folder"
             tint = NSColor.secondaryLabelColor
         } else if !entry.iCloudStatus.isReadyToOpen {
             sym = "icloud.and.arrow.down"
             tint = NSColor.secondaryLabelColor
         } else {
-            sym = "doc.richtext.fill"
+            sym = "doc.richtext"
             tint = NSColor.secondaryLabelColor
         }
         iconBadge.tintColor = tint
@@ -657,8 +645,9 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         }
 
         let titleField = NSTextField(labelWithString: entry.title)
-        titleField.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        titleField.font = .systemFont(ofSize: 13, weight: .semibold)
         titleField.textColor = .labelColor
+        titleField.toolTip = entry.title
         titleField.lineBreakMode = .byTruncatingTail
         titleField.maximumNumberOfLines = 1
         titleField.usesSingleLineMode = true
@@ -666,8 +655,9 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         titleField.translatesAutoresizingMaskIntoConstraints = false
 
         let subtitleField = NSTextField(labelWithString: entry.subtitle)
-        subtitleField.font = .systemFont(ofSize: 11.5, weight: .regular)
+        subtitleField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         subtitleField.textColor = .secondaryLabelColor
+        subtitleField.toolTip = entry.subtitle
         subtitleField.lineBreakMode = .byTruncatingMiddle
         subtitleField.maximumNumberOfLines = 1
         subtitleField.usesSingleLineMode = true
@@ -680,6 +670,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         let favBtn = NSButton(title: "", target: self, action: #selector(toggleFavoriteClicked(_:)))
         favBtn.tag = row
         favBtn.isBordered = false
+        favBtn.toolTip = entry.isWorkspaceFolder ? "Open Workspace" : (entry.isFavorite ? "Remove from Favorites" : "Add to Favorites")
         favBtn.translatesAutoresizingMaskIntoConstraints = false
         if entry.isWorkspaceFolder {
             favBtn.isHidden = false
@@ -692,24 +683,31 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             let starName = entry.isFavorite ? "star.fill" : "star"
             if let starImg = NSImage(systemSymbolName: starName, accessibilityDescription: "Toggle Favorite") {
                 favBtn.image = starImg
-                favBtn.contentTintColor = entry.isFavorite ? NSColor.secondaryLabelColor : .tertiaryLabelColor
+                favBtn.contentTintColor = entry.isFavorite ? .labelColor : .secondaryLabelColor
             }
         }
 
-        cell.addSubview(iconBadge)
-        cell.addSubview(titleField)
-        cell.addSubview(subtitleField)
-        cell.addSubview(pillBadge)
-        cell.addSubview(favBtn)
+        let rowSeparator = NSBox()
+        rowSeparator.boxType = .custom
+        rowSeparator.borderWidth = 0
+        rowSeparator.fillColor = ReaderAppearance.hairline
+        rowSeparator.translatesAutoresizingMaskIntoConstraints = false
+        for view in [rowSeparator, iconBadge, titleField, subtitleField, pillBadge, favBtn] {
+            cell.addSubview(view)
+        }
 
         NSLayoutConstraint.activate([
+            rowSeparator.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            rowSeparator.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
+            rowSeparator.bottomAnchor.constraint(equalTo: cell.bottomAnchor),
+            rowSeparator.heightAnchor.constraint(equalToConstant: 1),
             iconBadge.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 12.0),
             iconBadge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             iconBadge.widthAnchor.constraint(equalToConstant: 32.0),
             iconBadge.heightAnchor.constraint(equalToConstant: 32.0),
 
             titleField.leadingAnchor.constraint(equalTo: iconBadge.trailingAnchor, constant: 12.0),
-            titleField.topAnchor.constraint(equalTo: cell.topAnchor, constant: 6.0),
+            titleField.topAnchor.constraint(equalTo: cell.topAnchor, constant: 8),
             titleField.trailingAnchor.constraint(lessThanOrEqualTo: pillBadge.leadingAnchor, constant: -12.0),
 
             subtitleField.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),

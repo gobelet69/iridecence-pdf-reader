@@ -329,7 +329,7 @@ public final class TabBarView: NSView {
         if let dImg = NSImage(systemSymbolName: isEdited ? "circle.fill" : "doc.richtext", accessibilityDescription: nil) {
             dImg.isTemplate = true
             docIcon.image = dImg
-            docIcon.contentTintColor = isEdited ? ReaderAppearance.signalOrange : (isSelected ? ReaderAppearance.petroleum : .secondaryLabelColor)
+            docIcon.contentTintColor = isEdited || isSelected ? .labelColor : .secondaryLabelColor
         }
 
         let titleBtn = NSButton(title: title, target: self, action: #selector(tabPillClicked(_:)))
@@ -482,16 +482,9 @@ private final class TabPillContainerView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let b = bounds.insetBy(dx: 0.5, dy: 0.5)
-        guard b.width > 4, b.height > 4 else { return }
-        let path = NSBezierPath(roundedRect: b, xRadius: UIConstants.radiusRow, yRadius: UIConstants.radiusRow)
-        if isSelected {
-            ReaderAppearance.activeTab.setFill()
-            path.fill()
-            ReaderAppearance.hairline.setStroke()
-            path.lineWidth = 1
-            path.stroke()
-        }
+        guard isSelected, bounds.width > 4, bounds.height > 4 else { return }
+        ReaderAppearance.drawActiveControl(in: bounds, radius: UIConstants.radiusRow,
+                                           pixel: 1 / (window?.backingScaleFactor ?? 1))
     }
 
     override func mouseDown(with event: NSEvent) {
