@@ -206,12 +206,21 @@ class ReaderPressControl: NSControl {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isEnabled, let window else { return }
+        guard let window else { return }
+        trackMousePress {
+            window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]).map { next in
+                (next.type, convert(next.locationInWindow, from: nil))
+            }
+        }
+    }
+
+    func trackMousePress(nextEvent: () -> (type: NSEvent.EventType, location: NSPoint)?) {
+        guard isEnabled else { return }
         showsKeyboardFocus = false
         isHighlighted = true
         defer { isHighlighted = false }
-        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            let inside = bounds.contains(convert(next.locationInWindow, from: nil))
+        while let next = nextEvent() {
+            let inside = bounds.contains(next.location)
             if next.type == .leftMouseUp {
                 isHighlighted = false
                 if inside { performClick(nil) }

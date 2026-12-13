@@ -164,10 +164,10 @@ final class HomeScreenLayoutTests: XCTestCase {
         XCTAssertTrue(explorer.displayedSymbol === explorer.symbol)
         XCTAssertTrue(inspector.displayedSymbol === inspector.symbol)
         XCTAssertEqual((explorer.accessibilityValue() as? NSNumber)?.boolValue, false)
-        try click(explorer, in: window, releaseInside: false)
+        try click(explorer, releaseInside: false)
         XCTAssertTrue(panes[0].isCollapsed)
         XCTAssertFalse(explorer.isHighlighted)
-        try click(explorer, in: window)
+        try click(explorer)
         XCTAssertFalse(panes[0].isCollapsed)
         XCTAssertEqual((explorer.accessibilityValue() as? NSNumber)?.boolValue, true)
         XCTAssertTrue(panes[2].isCollapsed)
@@ -227,9 +227,9 @@ final class HomeScreenLayoutTests: XCTestCase {
         let document = try XCTUnwrap(app.pdfView.document)
         let originalPage = try XCTUnwrap(document.page(at: 1))
         app.pdfView.go(to: originalPage)
-        try click(buttons[3], in: window)
+        try click(buttons[3])
         XCTAssertEqual(app.pdfView.currentPage.map { document.index(for: $0) }, 2)
-        try click(buttons[2], in: window)
+        try click(buttons[2])
         XCTAssertEqual(app.pdfView.currentPage.map { document.index(for: $0) }, 1)
         buttons[5].performClick(nil)
         XCTAssertEqual((buttons[5] as? ReaderRailControl)?.title, "100%")
@@ -288,7 +288,7 @@ final class HomeScreenLayoutTests: XCTestCase {
         app.openFile(at: documents[2])
         window.contentView?.layoutSubtreeIfNeeded()
         let secondTab = try XCTUnwrap(findControl("reader.tab.1", in: app.tabBarView))
-        try click(secondTab, in: window)
+        try click(secondTab)
         XCTAssertEqual(app.tabManager.activeIndex, 1)
         app.switchToTab(at: 2)
         let tabMenu = app.tabBarView.tabActionsMenu(keeping: app.tabManager.activeIndex)
@@ -383,18 +383,12 @@ final class HomeScreenLayoutTests: XCTestCase {
         }
     }
 
-    private func click(_ control: NSControl, in window: NSWindow, releaseInside: Bool = true) throws {
+    private func click(_ control: NSControl, releaseInside: Bool = true) throws {
+        let control = try XCTUnwrap(control as? ReaderPressControl)
         let center = NSPoint(x: control.bounds.midX, y: control.bounds.midY)
         let outside = NSPoint(x: control.bounds.maxX + 6, y: center.y)
-        func event(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: control.convert(point, to: nil),
-                                            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        }
-        let down = try event(.leftMouseDown, at: center)
-        let up = try event(.leftMouseUp, at: releaseInside ? center : outside)
-        window.postEvent(up, atStart: true)
-        control.mouseDown(with: down)
+        // Deliver the release to this control without relying on the runner's shared event queue.
+        control.trackMousePress { (.leftMouseUp, releaseInside ? center : outside) }
     }
 
     private func findControl(_ id: String, in view: NSView) -> NSControl? {
