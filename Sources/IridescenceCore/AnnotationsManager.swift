@@ -272,11 +272,17 @@ public enum AnnotationsManager {
     }
 
     @MainActor
-    public static func runSavePanel(defaultFilename: String) -> String? {
+    public static func runSavePanel(defaultFilename: String, sourceIsReadOnly: Bool = false) -> String? {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = defaultFilename
         panel.allowedContentTypes = [.pdf]
+        if sourceIsReadOnly {
+            panel.title = "Save a Copy"
+            panel.message = "This PDF is in Documents/MASTER, which is read-only. Save an editable copy outside MASTER."
+            panel.prompt = "Save Copy"
+            panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        }
         let response = panel.runModal()
         guard response == .OK, let url = panel.url else { return nil }
         return url.path

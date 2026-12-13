@@ -172,6 +172,7 @@ public enum VisualQAHarness {
         UserDefaults.standard.removeObject(forKey: SettingsKeys.recentFiles)
         UserDefaults.standard.removeObject(forKey: SettingsKeys.recentItems)
         UserDefaults.standard.removeObject(forKey: SettingsKeys.favoriteFiles)
+        UserDefaults.standard.removeObject(forKey: SettingsKeys.homeFavorites)
         UserDefaults.standard.removeObject(forKey: SettingsKeys.recentWorkspaces)
         setDarkMode(false)
         app.showHomeScreen(nil)

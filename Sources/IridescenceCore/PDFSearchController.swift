@@ -119,6 +119,13 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.isHidden = true
         scrollView.contentView.postsBoundsChangedNotifications = true
+        scrollView.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(searchViewportResized(_:)),
+            name: NSView.frameDidChangeNotification,
+            object: scrollView.contentView
+        )
 
         NotificationCenter.default.addObserver(
             self,
@@ -464,7 +471,7 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let res = item as? PDFSearchResultItem else { return nil }
 
-        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: res.fileName == nil ? 30 : 44))
+        let cell = NSView(frame: NSRect(x: 0, y: 0, width: tableColumn?.width ?? outlineView.bounds.width, height: res.fileName == nil ? 30 : 44))
 
         let snippetLabel = NSTextField(labelWithString: res.snippet)
         snippetLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
@@ -538,6 +545,10 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     }
 
     // MARK: - Hover Tracking
+
+    @objc private func searchViewportResized(_ notification: Notification) {
+        outlineView.sizeLastColumnToFit()
+    }
 
     @objc private func scrollBoundsChanged(_ notification: Notification) {
         hoverCoordinator.clear(in: outlineView)

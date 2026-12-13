@@ -336,6 +336,28 @@ final class IridescenceTests: XCTestCase {
         XCTAssertTrue(app.inspectorSplitItem.isCollapsed)
     }
 
+    func testDocumentOpenRequestParsesSafePageFragment() throws {
+        let url = try XCTUnwrap(URL(string: "file:///tmp/source.pdf#page=3"))
+        let request = try XCTUnwrap(ReaderOpenRequest(url: url))
+        XCTAssertEqual(request.fileURL.path, "/tmp/source.pdf")
+        XCTAssertEqual(request.pageIndex, 2)
+        XCTAssertNil(ReaderOpenRequest(url: try XCTUnwrap(URL(string: "https://example.com/source.pdf#page=3"))))
+        XCTAssertNil(ReaderOpenRequest(url: try XCTUnwrap(URL(string: "file:///tmp/source.pdf#page=0"))))
+        XCTAssertNil(ReaderOpenRequest(url: try XCTUnwrap(URL(string: "file:///tmp/source.pdf#page=1&execute=x"))))
+    }
+
+    func testExternalOpenRequestRequiresConfirmationAndRejectsMalformedLinks() throws {
+        let good = try XCTUnwrap(URL(string: "iridescence-reader://open?path=%2Ftmp%2Fsource.pdf&page=3"))
+        let request = try XCTUnwrap(ReaderOpenRequest(url: good))
+        XCTAssertTrue(request.requiresConfirmation)
+        XCTAssertEqual(request.fileURL.path, "/tmp/source.pdf")
+        XCTAssertEqual(request.pageIndex, 2)
+        XCTAssertNil(ReaderOpenRequest(url: try XCTUnwrap(URL(string: "iridescence-reader://open?path=%2Ftmp%2Fsource.pdf&page=3&page=4"))))
+        XCTAssertNil(ReaderOpenRequest(url: try XCTUnwrap(URL(string: "iridescence-reader://open?path=relative.pdf&page=3"))))
+        XCTAssertNil(ReaderOpenRequest(url: try XCTUnwrap(URL(string: "iridescence-reader://open:8080?path=%2Ftmp%2Fsource.pdf&page=3"))))
+        XCTAssertNil(ReaderOpenRequest(url: try XCTUnwrap(URL(string: "file://remote.example/tmp/source.pdf#page=3"))))
+    }
+
     // MARK: - 1. File Identity & Symlink Canonicalization Tests
 
     func testCanonicalPathStripsPrivatePrefixAndNormalizes() {
@@ -702,6 +724,17 @@ final class IridescenceTests: XCTestCase {
         let searchCtrl = PDFSearchController(pdfView: pdfView)
         searchCtrl.performSearch("cryptographic")
         XCTAssertFalse(searchCtrl.results.isEmpty)
+        let column = try XCTUnwrap(searchCtrl.outlineView.tableColumns.first)
+        var inset: CGFloat?
+        for width: CGFloat in [210, 400, 250] {
+            searchCtrl.containerView.setFrameSize(NSSize(width: width, height: 600))
+            searchCtrl.containerView.layoutSubtreeIfNeeded()
+            let margin = searchCtrl.scrollView.contentView.bounds.width - column.width
+            XCTAssertGreaterThanOrEqual(margin, 0)
+            XCTAssertLessThanOrEqual(margin, 40)
+            if let inset { XCTAssertEqual(margin, inset, accuracy: 2) }
+            inset = margin
+        }
         searchCtrl.cancelAndReset()
         XCTAssertTrue(searchCtrl.results.isEmpty)
     }

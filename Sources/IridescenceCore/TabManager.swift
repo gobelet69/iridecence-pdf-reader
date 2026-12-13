@@ -197,18 +197,19 @@ public final class TabManager {
 @MainActor
 public final class TabBarView: NSView {
     public static let maxVisiblePills: Int = 5
-    public static let barHeight: CGFloat = 34.0
+    public static let barHeight = ReaderAppearance.paneHeaderHeight
 
     public var onSelectTab: ((Int) -> Void)?
     public var onCloseTab: ((Int) -> Void)?
     public var onCloseOtherTabs: ((Int) -> Void)?
+    public var onCloseAllTabs: (() -> Void)?
     public var onNewTab: (() -> Void)?
 
     private let stackView = NSStackView()
     private let scrollView = NSScrollView()
     private weak var manager: TabManager?
     private var visibleCapacity = 1
-    private let bottomSeparator = NSBox()
+    private let bottomSeparator = ReaderHairline(vertical: false)
     private var currentTabsSnapshot: [(title: String, path: String, isEdited: Bool)] = []
     private var currentActiveIndex: Int = 0
 
@@ -237,29 +238,28 @@ public final class TabBarView: NSView {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = stackView
 
-        bottomSeparator.boxType = .separator
-        bottomSeparator.translatesAutoresizingMaskIntoConstraints = false
-
-        let plusButton = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "Open PDF in New Tab")
-                                  ?? NSImage(), target: self, action: #selector(newTabClicked(_:)))
-        plusButton.bezelStyle = .toolbar
-        plusButton.isBordered = false
-        plusButton.toolTip = "Open PDF in New Tab (⌘O)"
-        plusButton.translatesAutoresizingMaskIntoConstraints = false
+        let plusButton = tabButton("plus", label: "Open PDF in New Tab (⌘O)", action: #selector(newTabClicked(_:)))
+        let actionsButton = tabButton("ellipsis", label: "Tab Actions", action: #selector(showTabActions(_:)))
+        actionsButton.setAccessibilityIdentifier("reader.tabs.actions")
 
         addSubview(scrollView)
         addSubview(bottomSeparator)
         addSubview(plusButton)
+        addSubview(actionsButton)
 
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            scrollView.trailingAnchor.constraint(equalTo: plusButton.leadingAnchor, constant: -4),
+            scrollView.trailingAnchor.constraint(equalTo: actionsButton.leadingAnchor, constant: -4),
+            actionsButton.trailingAnchor.constraint(equalTo: plusButton.leadingAnchor, constant: -4),
+            actionsButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            actionsButton.widthAnchor.constraint(equalToConstant: 24),
+            actionsButton.heightAnchor.constraint(equalToConstant: ReaderAppearance.paneControlHeight),
             plusButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             plusButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             plusButton.widthAnchor.constraint(equalToConstant: 24),
             plusButton.heightAnchor.constraint(equalToConstant: 24),
-            scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            scrollView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            scrollView.heightAnchor.constraint(equalToConstant: ReaderAppearance.paneControlHeight),
 
             bottomSeparator.leadingAnchor.constraint(equalTo: leadingAnchor),
             bottomSeparator.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -270,7 +270,7 @@ public final class TabBarView: NSView {
 
     public func rebuild(from manager: TabManager) {
         self.manager = manager
-        visibleCapacity = max(1, min(Self.maxVisiblePills, Int((bounds.width - 88) / 176)))
+        visibleCapacity = max(1, min(Self.maxVisiblePills, Int((bounds.width - 116) / 176)))
         for sub in stackView.arrangedSubviews {
             stackView.removeArrangedSubview(sub)
             sub.removeFromSuperview()
@@ -297,28 +297,35 @@ public final class TabBarView: NSView {
 
         if tabs.count > visibleCapacity {
             let overflowCount = tabs.count - visibleCapacity
-            let overflowBtn = NSButton(title: "+\(overflowCount) ▾", target: self, action: #selector(overflowClicked(_:)))
-            overflowBtn.bezelStyle = .recessed
-            overflowBtn.isBordered = true
+            let overflowBtn = ReaderChromeButton()
+            overflowBtn.translatesAutoresizingMaskIntoConstraints = false
+            overflowBtn.title = "+\(overflowCount) ▾"
+            overflowBtn.target = self
+            overflowBtn.action = #selector(overflowClicked(_:))
+            overflowBtn.isActive = true
+            overflowBtn.widthAnchor.constraint(equalToConstant: 42).isActive = true
+            overflowBtn.heightAnchor.constraint(equalToConstant: ReaderAppearance.paneControlHeight).isActive = true
             overflowBtn.font = .systemFont(ofSize: 11.0, weight: .semibold)
             overflowBtn.toolTip = "Show all \(tabs.count) open tabs"
             stackView.addArrangedSubview(overflowBtn)
         }
 
-        stackView.setFrameSize(NSSize(width: stackView.fittingSize.width, height: 28))
+        stackView.setFrameSize(NSSize(width: stackView.fittingSize.width, height: ReaderAppearance.paneControlHeight))
     }
 
     public override func layout() {
         super.layout()
-        let capacity = max(1, min(Self.maxVisiblePills, Int((bounds.width - 88) / 176)))
+        let capacity = max(1, min(Self.maxVisiblePills, Int((bounds.width - 116) / 176)))
         if capacity != visibleCapacity, let manager { rebuild(from: manager) }
     }
 
     private func buildTabPill(index: Int, title: String, isEdited: Bool, isSelected: Bool) -> NSView {
         let pill = TabPillContainerView(tabIndex: index, isSelected: isSelected)
-        pill.onLeftClick = { [weak self] idx in
-            self?.onSelectTab?(idx)
-        }
+        pill.target = self
+        pill.action = #selector(tabPillClicked(_:))
+        pill.toolTip = title
+        pill.setAccessibilityIdentifier("reader.tab.\(index)")
+        pill.setAccessibilityLabel(isEdited ? "\(title), modified" : title)
         pill.onRightClick = { [weak self] idx, event, view in
             self?.presentContextMenu(forTab: idx, with: event, in: view)
         }
@@ -332,18 +339,16 @@ public final class TabBarView: NSView {
             docIcon.contentTintColor = isEdited || isSelected ? .labelColor : .secondaryLabelColor
         }
 
-        let titleBtn = NSButton(title: title, target: self, action: #selector(tabPillClicked(_:)))
-        titleBtn.tag = index
-        titleBtn.isBordered = false
-        titleBtn.font = .systemFont(ofSize: 12, weight: isSelected ? .medium : .regular)
-        titleBtn.contentTintColor = isSelected ? .labelColor : .secondaryLabelColor
-        titleBtn.lineBreakMode = .byTruncatingTail
-        titleBtn.translatesAutoresizingMaskIntoConstraints = false
-        titleBtn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleBtn.toolTip = title
-        titleBtn.setAccessibilityLabel(isEdited ? "\(title), modified" : title)
+        let titleLabel = NSTextField(labelWithString: title)
+        titleLabel.font = .systemFont(ofSize: 12, weight: isSelected ? .medium : .regular)
+        titleLabel.textColor = isSelected ? .labelColor : .secondaryLabelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setAccessibilityElement(false)
 
-        let closeBtn = NSButton(title: "", target: self, action: #selector(closePillClicked(_:)))
+        let closeBtn = tabButton("xmark", label: "Close Tab (⌘W)", action: #selector(closePillClicked(_:)))
         closeBtn.tag = index
         closeBtn.isBordered = false
         if let xImg = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab") {
@@ -355,11 +360,12 @@ public final class TabBarView: NSView {
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
 
         pill.addSubview(docIcon)
-        pill.addSubview(titleBtn)
+        pill.addSubview(titleLabel)
         pill.addSubview(closeBtn)
+        pill.closeButton = closeBtn
 
         NSLayoutConstraint.activate([
-            pill.heightAnchor.constraint(equalToConstant: 26.0),
+            pill.heightAnchor.constraint(equalToConstant: ReaderAppearance.paneControlHeight),
             pill.widthAnchor.constraint(greaterThanOrEqualToConstant: 108.0),
             pill.widthAnchor.constraint(lessThanOrEqualToConstant: 172),
 
@@ -368,9 +374,9 @@ public final class TabBarView: NSView {
             docIcon.widthAnchor.constraint(equalToConstant: 12.0),
             docIcon.heightAnchor.constraint(equalToConstant: 12.0),
 
-            titleBtn.leadingAnchor.constraint(equalTo: docIcon.trailingAnchor, constant: 5.0),
-            titleBtn.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-            titleBtn.trailingAnchor.constraint(equalTo: closeBtn.leadingAnchor, constant: -4.0),
+            titleLabel.leadingAnchor.constraint(equalTo: docIcon.trailingAnchor, constant: 5.0),
+            titleLabel.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+            titleLabel.trailingAnchor.constraint(equalTo: closeBtn.leadingAnchor, constant: -4.0),
 
             closeBtn.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -6.0),
             closeBtn.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
@@ -381,8 +387,8 @@ public final class TabBarView: NSView {
         return pill
     }
 
-    @objc private func tabPillClicked(_ sender: NSButton) {
-        onSelectTab?(sender.tag)
+    @objc private func tabPillClicked(_ sender: TabPillContainerView) {
+        onSelectTab?(sender.tabIndex)
     }
 
     @objc private func closePillClicked(_ sender: NSButton) {
@@ -411,6 +417,40 @@ public final class TabBarView: NSView {
         onSelectTab?(sender.tag)
     }
 
+    private func tabButton(_ symbol: String, label: String, action: Selector) -> ReaderChromeButton {
+        let button = ReaderChromeButton()
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        button.target = self
+        button.action = action
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        return button
+    }
+
+    @objc private func showTabActions(_ sender: NSButton) {
+        tabActionsMenu(keeping: currentActiveIndex).popUp(
+            positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender
+        )
+    }
+
+    func tabActionsMenu(keeping index: Int) -> NSMenu {
+        let menu = NSMenu(title: "Tab Actions")
+        menu.autoenablesItems = false
+        let others = menu.addItem(withTitle: "Close Other Tabs", action: #selector(ctxCloseOthers(_:)), keyEquivalent: "")
+        others.target = self
+        others.tag = index
+        others.isEnabled = currentTabsSnapshot.count > 1
+        let all = menu.addItem(withTitle: "Close All Tabs", action: #selector(ctxCloseAll(_:)), keyEquivalent: "")
+        all.target = self
+        all.isEnabled = !currentTabsSnapshot.isEmpty
+        return menu
+    }
+
+    @objc private func ctxCloseAll(_ sender: NSMenuItem) {
+        onCloseAllTabs?()
+    }
+
     private func presentContextMenu(forTab index: Int, with event: NSEvent, in view: NSView) {
         guard index >= 0, index < currentTabsSnapshot.count else { return }
         let menu = NSMenu(title: "TabActions")
@@ -420,11 +460,12 @@ public final class TabBarView: NSView {
         closeItem.tag = index
         menu.addItem(closeItem)
 
-        let closeOthers = NSMenuItem(title: "Close Other Tabs", action: #selector(ctxCloseOthers(_:)), keyEquivalent: "")
-        closeOthers.target = self
-        closeOthers.tag = index
-        closeOthers.isEnabled = currentTabsSnapshot.count > 1
-        menu.addItem(closeOthers)
+        menu.autoenablesItems = false
+        let actions = tabActionsMenu(keeping: index)
+        while let item = actions.items.first {
+            actions.removeItem(item)
+            menu.addItem(item)
+        }
 
         menu.addItem(.separator())
 
@@ -464,16 +505,18 @@ public final class TabBarView: NSView {
     }
 }
 
-private final class TabPillContainerView: NSView {
+private final class TabPillContainerView: ReaderPressControl {
     let tabIndex: Int
     let isSelected: Bool
-    var onLeftClick: ((Int) -> Void)?
+    weak var closeButton: NSButton?
     var onRightClick: ((Int, NSEvent, NSView) -> Void)?
 
     init(tabIndex: Int, isSelected: Bool) {
         self.tabIndex = tabIndex
         self.isSelected = isSelected
         super.init(frame: .zero)
+        setAccessibilityRole(.radioButton)
+        setAccessibilityValue(NSNumber(value: isSelected))
     }
 
     @available(*, unavailable)
@@ -482,13 +525,29 @@ private final class TabPillContainerView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard isSelected, bounds.width > 4, bounds.height > 4 else { return }
-        ReaderAppearance.drawActiveControl(in: bounds, radius: UIConstants.radiusRow,
-                                           pixel: 1 / (window?.backingScaleFactor ?? 1))
+        guard bounds.width > 4, bounds.height > 4 else { return }
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
+        if isSelected {
+            ReaderAppearance.drawActiveControl(in: bounds, radius: UIConstants.radiusRow, pixel: pixel)
+        }
+        if isHighlighted || hasKeyboardFocus {
+            let inset = bounds.insetBy(dx: pixel, dy: pixel)
+            let path = NSBezierPath(roundedRect: inset, xRadius: UIConstants.radiusRow, yRadius: UIConstants.radiusRow)
+            if isHighlighted {
+                NSColor.labelColor.withAlphaComponent(0.10).setFill()
+                path.fill()
+            }
+            if hasKeyboardFocus {
+                NSColor.secondaryLabelColor.setStroke()
+                path.lineWidth = 1
+                path.stroke()
+            }
+        }
     }
 
-    override func mouseDown(with event: NSEvent) {
-        onLeftClick?(tabIndex)
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit === closeButton ? hit : self
     }
 
     override func rightMouseDown(with event: NSEvent) {

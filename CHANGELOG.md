@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.0] - 2026-12-13
+
+- Added reorderable favourites for PDFs and workspaces, with a pinned grid on the Library home.
+- Matched the Library and reader toolbars and aligned their controls in light and dark mode.
+- Added Close All Tabs and Close Other Tabs, preserving the unsaved-edit checks.
+- Improved sidebar alignment and made search results resize with the inspector.
+- Clarified when a protected PDF must be saved as a copy.
+
 ## [2.2.0] - 2026-12-12
 
 - Redesigned the Library home, reader toolbar, and inspector in light and dark mode.

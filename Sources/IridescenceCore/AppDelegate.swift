@@ -84,6 +84,11 @@ private final class ReaderSplitView: NSSplitView {
         return super.hitTest(point)
     }
 
+    override func drawDivider(in rect: NSRect) {
+        ReaderAppearance.hairline.setFill()
+        NSRect(x: rect.minX, y: rect.minY, width: max(1, rect.width), height: rect.height).fill()
+    }
+
     override func resetCursorRects() {
         super.resetCursorRects()
         for index in 0...1 {
@@ -96,6 +101,44 @@ private final class ReaderSplitViewController: NSSplitViewController {
     override func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect,
                    forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
         super.splitView(splitView, effectiveRect: proposedEffectiveRect, forDrawnRect: drawnRect, ofDividerAt: dividerIndex).union(drawnRect.insetBy(dx: -ReaderSplitView.grabInset, dy: 0))
+    }
+}
+
+/// Only local PDF file URLs with a bounded, numeric page fragment are accepted.
+struct ReaderOpenRequest {
+    let fileURL: URL
+    let pageIndex: Int
+    let requiresConfirmation: Bool
+
+    init?(url: URL) {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.user == nil, components.password == nil, components.port == nil else { return nil }
+        let fileURL: URL
+        let digits: Substring
+        if url.isFileURL {
+            guard components.query == nil, components.host == nil || components.host == "" || components.host == "localhost",
+                  let fragment = components.fragment, fragment.hasPrefix("page=") else { return nil }
+            digits = fragment.dropFirst(5)
+            var clean = components
+            clean.fragment = nil
+            guard let local = clean.url, local.isFileURL else { return nil }
+            fileURL = local
+            requiresConfirmation = true
+        } else {
+            guard components.scheme == "iridescence-reader", components.host == "open",
+                  components.path.isEmpty || components.path == "/", components.fragment == nil,
+                  let items = components.queryItems, items.count == 2,
+                  let pathItem = items.first(where: { $0.name == "path" }), let path = pathItem.value,
+                  let pageItem = items.first(where: { $0.name == "page" }), let page = pageItem.value,
+                  path.hasPrefix("/"), !path.contains("\0"), path.utf8.count <= 4096 else { return nil }
+            fileURL = URL(fileURLWithPath: path).standardizedFileURL
+            digits = Substring(page)
+            requiresConfirmation = true
+        }
+        guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }),
+              let page = Int(digits), (1...25_000).contains(page), fileURL.pathExtension.lowercased() == "pdf" else { return nil }
+        self.fileURL = fileURL
+        self.pageIndex = page - 1
     }
 }
 
@@ -146,7 +189,7 @@ public final class MainWindow: NSWindow {
 /// manages application lifecycle, main window, unified toolbar, 3-pane split layout,
 /// 5-segment right inspector, multi-document tabs, annotations, OCR, and persistence.
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelegate, NSWindowDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     public private(set) var window: MainWindow!
     public private(set) var splitViewController: NSSplitViewController!
     public private(set) var explorerSplitItem: NSSplitViewItem!
@@ -174,19 +217,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     private(set) var inspectorModeIndex = 0
     private var inspectorModeButtons: [ReaderChromeButton] = []
     private let railTitle = NSTextField(labelWithString: "")
-    private let railPage = MetadataBadge(showsBackground: true)
-    private var railZoom: NSButton?
-    private var railInspector: ReaderChromeButton?
+    private let railPage = NSTextField(labelWithString: "")
+    private var railZoom: ReaderRailControl?
+    private weak var railExplorer: ReaderRailControl?
+    private weak var railInspector: ReaderRailControl?
+    private weak var railPreviousPage: ReaderRailControl?
+    private weak var railNextPage: ReaderRailControl?
+    // The unified titlebar places the native window controls 26 pt from the top.
+    private static let readerRailHeight: CGFloat = 52
     private(set) lazy var readerRail = makeReaderRail()
+    private let readerRailSeam = ReaderHairline(vertical: false, flushToTop: true)
     private lazy var readerRoot = makeReaderRoot()
-    private lazy var homeToolbar: NSToolbar = {
-        let toolbar = NSToolbar(identifier: Self.homeToolbarIdentifier)
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
-        return toolbar
-    }()
-
+    private(set) lazy var homeRail = makeHomeRail()
+    private lazy var homeRoot = makeRoot(split: homeScreenController.viewController, rail: homeRail,
+                                         seam: ReaderHairline(vertical: false, flushToTop: true))
+    private weak var homeSidebarButton: ReaderRailControl?
 
     public let tabManager = TabManager()
     public private(set) var contentMode: AppContentMode = .home
@@ -202,11 +247,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     private var pendingOpenURLs: [URL] = []
     private var pendingPDFSaves: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    // Toolbar Item Identifiers
-    private static let homeToolbarIdentifier = NSToolbar.Identifier("IridescenceHomeToolbar")
-    private static let tbHomeSearch = NSToolbarItem.Identifier("HomeSearch")
-    private static let tbHomeSettings = NSToolbarItem.Identifier("HomeSettings")
-    private static let tbSidebarToggle = NSToolbarItem.Identifier("SidebarToggle")
     public override init() {
         super.init()
     }
@@ -302,7 +342,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             defer: false
         )
         window.title = "Iridescence PDF Reader"
-        window.toolbarStyle = .unifiedCompact
+        // The standard-height toolbar positions the native window controls on the rail.
+        window.toolbarStyle = .unified
+        window.toolbar = NSToolbar(identifier: "IridescenceWindowChrome")
         window.titlebarSeparatorStyle = .none
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -354,7 +396,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
 
         tabBarHeightConstraint = tabBarView.heightAnchor.constraint(equalToConstant: 0.0)
         NSLayoutConstraint.activate([
-            tabBarView.topAnchor.constraint(equalTo: centerEffect.safeAreaLayoutGuide.topAnchor),
+            tabBarView.topAnchor.constraint(equalTo: centerEffect.topAnchor),
             tabBarView.leadingAnchor.constraint(equalTo: centerEffect.leadingAnchor),
             tabBarView.trailingAnchor.constraint(equalTo: centerEffect.trailingAnchor),
             tabBarHeightConstraint,
@@ -396,7 +438,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
                            ("magnifyingglass", "Search"), ("bookmark", "Bookmarks"),
                            ("note.text", "Annotations")]
         for (index, definition) in definitions.enumerated() {
-            let button = chromeButton(definition.0, definition.1, #selector(inspectorModeClicked(_:)))
+            let button = chromeButton(definition.0, definition.1, #selector(inspectorModeClicked(_:)),
+                                      height: ReaderAppearance.paneControlHeight)
             button.tag = index
             button.setAccessibilityRole(.radioButton)
             button.setAccessibilityIdentifier("reader.inspector.mode.\(index)")
@@ -414,9 +457,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         segHeaderWrapper.translatesAutoresizingMaskIntoConstraints = false
         segHeaderWrapper.addSubview(modes)
 
-        let rightSeparator = NSBox()
-        rightSeparator.boxType = .separator
-        rightSeparator.translatesAutoresizingMaskIntoConstraints = false
+        let rightSeparator = ReaderHairline(vertical: false)
 
         let contentWrapper = NSView()
         contentWrapper.translatesAutoresizingMaskIntoConstraints = false
@@ -457,9 +498,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             segHeaderWrapper.topAnchor.constraint(equalTo: rightContainer.topAnchor),
             segHeaderWrapper.leadingAnchor.constraint(equalTo: rightContainer.leadingAnchor),
             segHeaderWrapper.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
-            segHeaderWrapper.heightAnchor.constraint(equalToConstant: 40),
+            segHeaderWrapper.heightAnchor.constraint(equalToConstant: ReaderAppearance.paneHeaderHeight),
 
-            rightSeparator.topAnchor.constraint(equalTo: segHeaderWrapper.bottomAnchor),
+            rightSeparator.bottomAnchor.constraint(equalTo: segHeaderWrapper.bottomAnchor),
             rightSeparator.leadingAnchor.constraint(equalTo: rightContainer.leadingAnchor),
             rightSeparator.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor),
             rightSeparator.heightAnchor.constraint(equalToConstant: 1.0),
@@ -480,7 +521,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         rightEffect.addSubview(rightContainer)
 
         NSLayoutConstraint.activate([
-            rightContainer.topAnchor.constraint(equalTo: rightEffect.safeAreaLayoutGuide.topAnchor),
+            rightContainer.topAnchor.constraint(equalTo: rightEffect.topAnchor),
             rightContainer.leadingAnchor.constraint(equalTo: rightEffect.leadingAnchor),
             rightContainer.trailingAnchor.constraint(equalTo: rightEffect.trailingAnchor),
             rightContainer.bottomAnchor.constraint(equalTo: rightEffect.bottomAnchor)
@@ -503,6 +544,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         readerSplit.isVertical = true
         readerSplit.dividerStyle = .thin
         splitViewController.splitView = readerSplit
+        for pane in [explorerSplitItem, readerSplitItem, inspectorSplitItem] {
+            pane?.titlebarSeparatorStyle = .none
+            if #available(macOS 26.0, *) { pane?.automaticallyAdjustsSafeAreaInsets = false }
+        }
         splitViewController.addSplitViewItem(explorerSplitItem)
         splitViewController.addSplitViewItem(readerSplitItem)
         splitViewController.addSplitViewItem(inspectorSplitItem)
@@ -534,7 +579,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         window.makeKeyAndOrderFront(nil)
     }
 
-    private func configureCallbacks() {
+    func configureCallbacks() {
         window.onSelectTabNumber = { [weak self] tabNum in
             guard let self else { return }
             let count = self.tabManager.tabCount
@@ -562,6 +607,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             self?.openFolder(at: url)
         }
 
+        workspaceController.onToggleWorkspaceFavorite = { [weak self] path in
+            self?.homeScreenController.toggleFavorite(forPath: path, isWorkspace: true)
+        }
         workspaceController.onSelectPDF = { [weak self] url in
             self?.openFile(at: url, fromWorkspaceSidebar: true)
         }
@@ -620,6 +668,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         tabBarView.onCloseOtherTabs = { [weak self] keepIdx in
             self?.closeOtherTabs(keeping: keepIdx)
         }
+        tabBarView.onCloseAllTabs = { [weak self] in self?.closeAllTabs() }
         tabBarView.onNewTab = { [weak self] in
             self?.openDocument(nil)
         }
@@ -657,58 +706,49 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
 
     }
 
-    // MARK: - Unified NSToolbarDelegate
+    private func makeHomeRail() -> NSView {
+        let rail = makeRailSurface()
+        let sidebar = railButton("sidebar.left", "Toggle Library (⌘B)", #selector(toggleLeftSidebar(_:)), round: true)
+        sidebar.setAccessibilityIdentifier("home.rail.sidebar")
+        sidebar.setAccessibilityRole(.checkBox)
+        homeSidebarButton = sidebar
 
-    public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
-    }
-
-    public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.tbSidebarToggle, .flexibleSpace, Self.tbHomeSearch, Self.tbHomeSettings]
-    }
-
-    public func toolbar(
-        _ toolbar: NSToolbar,
-        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
-        willBeInsertedIntoToolbar flag: Bool
-    ) -> NSToolbarItem? {
-        switch itemIdentifier {
-        case Self.tbHomeSearch:
-            let item = NSSearchToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Filter Documents"
-            item.toolTip = "Filter documents and workspaces"
-            item.searchField = homeScreenController.filterField
-            item.preferredWidthForSearchField = 224
-            return item
-
-        case Self.tbHomeSettings:
-            return toolbarButton(itemIdentifier, "Settings", "slider.horizontal.3", "Open Settings (⌘,)",
-                                 #selector(openSettings(_:)))
-
-        case Self.tbSidebarToggle:
-            let item = toolbarButton(itemIdentifier, "Explorer", "sidebar.left", "Toggle Explorer (⌘B)",
-                                     #selector(toggleLeftSidebar(_:)))
-            item.isNavigational = true
-            return item
-
-        default:
-            return nil
+        let title = NSTextField(labelWithString: "Iridescence PDF Reader")
+        title.setAccessibilityIdentifier("home.rail.title")
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let search = homeScreenController.filterField
+        search.translatesAutoresizingMaskIntoConstraints = false
+        search.setAccessibilityIdentifier("home.rail.search")
+        search.widthAnchor.constraint(equalToConstant: 214).isActive = true
+        let settings = railButton("slider.horizontal.3", "Open Settings (⌘,)", #selector(openSettings(_:)), round: true)
+        settings.setAccessibilityIdentifier("home.rail.settings")
+        let leading = NSStackView(views: [sidebar, title])
+        let trailing = NSStackView(views: [search, settings])
+        for group in [leading, trailing] {
+            group.alignment = .centerY
+            group.spacing = 12
+            group.translatesAutoresizingMaskIntoConstraints = false
+            rail.addSubview(group)
         }
+        NSLayoutConstraint.activate([
+            leading.leadingAnchor.constraint(equalTo: rail.leadingAnchor, constant: 89),
+            leading.centerYAnchor.constraint(equalTo: rail.centerYAnchor),
+            leading.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -12),
+            trailing.centerYAnchor.constraint(equalTo: rail.centerYAnchor),
+            trailing.trailingAnchor.constraint(equalTo: rail.trailingAnchor, constant: -12)
+        ])
+        return rail
     }
 
-    private func toolbarButton(_ identifier: NSToolbarItem.Identifier, _ title: String, _ symbol: String,
-                               _ help: String, _ action: Selector) -> NSToolbarItem {
-        let item = NSToolbarItem(itemIdentifier: identifier)
-        item.label = title
-        item.toolTip = help
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-        item.target = self
-        item.action = action
-        item.isBordered = true
-        return item
+    private func makeRailSurface() -> NSView {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: window.frame.width, height: Self.readerRailHeight))
+        ReaderAppearance.applyPanelBackground(to: view, color: ReaderAppearance.railSurface)
+        return view
     }
 
-    private func chromeButton(_ symbol: String, _ label: String, _ action: Selector) -> ReaderChromeButton {
+    private func chromeButton(_ symbol: String, _ label: String, _ action: Selector, height: CGFloat = 24) -> ReaderChromeButton {
         let button = ReaderChromeButton()
         button.title = ""
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
@@ -721,18 +761,54 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         button.toolTip = label
         button.setAccessibilityLabel(label)
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        button.heightAnchor.constraint(equalToConstant: height).isActive = true
+        return button
+    }
+
+    private func railButton(_ symbol: String?, _ label: String, _ action: Selector,
+                            width: CGFloat? = nil, round: Bool = false) -> ReaderRailControl {
+        let button = ReaderRailControl()
+        button.isRound = round
+        let controlWidth = width ?? (round ? 38 : 36)
+        if let symbol {
+            let openSymbol: String?
+            switch symbol {
+            case "sidebar.left": openSymbol = "rectangle.lefthalf.inset.filled"
+            case "sidebar.right": openSymbol = "rectangle.righthalf.inset.filled"
+            default: openSymbol = nil
+            }
+            // Balance the apparent size of the denser glyphs on the same axis.
+            let pointSize: CGFloat
+            switch symbol {
+            case "sidebar.left", "sidebar.right": pointSize = 13.65
+            case "house", "pencil": pointSize = 12.35
+            default: pointSize = 13
+            }
+            let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+            button.symbol = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(configuration)
+            if let openSymbol {
+                button.sidebarOpenSymbol = NSImage(systemSymbolName: openSymbol, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(configuration)
+            }
+        }
+        button.target = self
+        button.action = action
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+        button.heightAnchor.constraint(equalToConstant: round ? controlWidth : 34).isActive = true
         return button
     }
 
     private func makeReaderRail() -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: window.frame.width, height: 40))
-        ReaderAppearance.applyPanelBackground(to: view, color: ReaderAppearance.panel)
+        let view = makeRailSurface()
 
-        func icon(_ symbol: String, _ name: String, _ label: String, _ action: Selector) -> ReaderChromeButton {
-            let button = chromeButton(symbol, label, action)
+        func icon(_ symbol: String?, _ name: String, _ label: String, _ action: Selector,
+                  width: CGFloat? = nil, round: Bool = false) -> ReaderRailControl {
+            let button = railButton(symbol, label, action, width: width, round: round)
             button.setAccessibilityIdentifier("reader.rail.\(name)")
-            button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             return button
         }
 
@@ -743,32 +819,38 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             return line
         }
 
-        let explorer = icon("sidebar.left", "explorer", "Toggle Explorer (⌘B)", #selector(toggleLeftSidebar(_:)))
+        func group(_ children: [NSView]) -> ReaderRailGroup {
+            let group = ReaderRailGroup(views: children)
+            group.orientation = .horizontal
+            group.alignment = .centerY
+            group.spacing = 2
+            group.edgeInsets = NSEdgeInsets(top: 2, left: 3, bottom: 2, right: 3)
+            group.heightAnchor.constraint(equalToConstant: 38).isActive = true
+            return group
+        }
+
+        let explorer = icon("sidebar.left", "explorer", "Explorer", #selector(toggleLeftSidebar(_:)), round: true)
+        explorer.setAccessibilityRole(.checkBox)
+        railExplorer = explorer
         let home = icon("house", "home", "Library Home (⇧⌘H)", #selector(showHomeScreen(_:)))
+
         let previous = icon("chevron.left", "previous", "Previous Page", #selector(previousRailPage(_:)))
         let next = icon("chevron.right", "next", "Next Page", #selector(nextRailPage(_:)))
+        railPreviousPage = previous
+        railNextPage = next
         let minus = icon("minus", "minus", "Zoom Out", #selector(zoomOut(_:)))
         let plus = icon("plus", "plus", "Zoom In", #selector(zoomIn(_:)))
-        let inspector = icon("sidebar.right", "inspector", "PDF Inspector", #selector(toggleRightSidebar(_:)))
+        let inspector = icon("sidebar.right", "inspector", "PDF Inspector", #selector(toggleRightSidebar(_:)), round: true)
         inspector.setAccessibilityRole(.checkBox)
         railInspector = inspector
 
-        let markup = chromeButton("pencil", "Markup", #selector(showRailMarkup(_:)))
-        markup.title = "Markup"
-        markup.imagePosition = .imageLeading
-        markup.font = .systemFont(ofSize: 12, weight: .medium)
-        markup.setAccessibilityIdentifier("reader.rail.markup")
-        markup.widthAnchor.constraint(equalToConstant: 74).isActive = true
+        let markup = icon("pencil", "markup", "Markup", #selector(showRailMarkup(_:)), width: 46)
+        markup.secondarySymbol = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .medium))
 
-        let zoom = NSButton(title: "100%", target: self, action: #selector(zoomActualSize(_:)))
-        zoom.isBordered = false
-        zoom.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        let zoom = icon(nil, "zoom", "Zoom, reset to actual size", #selector(zoomActualSize(_:)), width: 45)
+        zoom.title = "100%"
         zoom.toolTip = "Actual Size"
-        zoom.setAccessibilityLabel("Zoom, reset to actual size")
-        zoom.setAccessibilityIdentifier("reader.rail.zoom")
-        zoom.translatesAutoresizingMaskIntoConstraints = false
-        zoom.widthAnchor.constraint(equalToConstant: 41).isActive = true
-        zoom.heightAnchor.constraint(equalToConstant: 24).isActive = true
         railZoom = zoom
 
         railTitle.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -778,76 +860,105 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         railTitle.lineBreakMode = .byTruncatingTail
         railTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         railTitle.setAccessibilityIdentifier("reader.rail.title")
+        railPage.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        railPage.textColor = .secondaryLabelColor
+        railPage.lineBreakMode = .byTruncatingTail
+        railPage.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         railPage.setAccessibilityIdentifier("reader.rail.page")
 
-        let left = NSStackView(views: [explorer, home, divider(), railTitle, railPage])
+        let document = NSStackView(views: [railTitle, railPage])
+        document.orientation = .vertical
+        document.alignment = .leading
+        document.spacing = 2
+        document.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let left = NSStackView(views: [explorer, home, document])
         left.orientation = .horizontal
         left.alignment = .centerY
-        left.spacing = 6
+        left.spacing = 7
+        left.setCustomSpacing(14, after: home)
         left.translatesAutoresizingMaskIntoConstraints = false
-        railPage.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let right = NSStackView(views: [previous, next, divider(), minus, zoom, plus,
-                                        divider(), markup, divider(), inspector])
+        let right = NSStackView(views: [group([previous, divider(), next]),
+                                        group([minus, divider(), zoom, divider(), plus]),
+                                        group([markup]), inspector])
         right.orientation = .horizontal
         right.alignment = .centerY
-        right.spacing = 4
+        right.spacing = 9
         right.translatesAutoresizingMaskIntoConstraints = false
 
-        let bottom = ReaderHairline(vertical: false)
-        [left, right, bottom].forEach { view.addSubview($0) }
+        [left, right].forEach { view.addSubview($0) }
         NSLayoutConstraint.activate([
-            left.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 84),
+            left.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 89),
             left.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             left.trailingAnchor.constraint(lessThanOrEqualTo: right.leadingAnchor, constant: -12),
             right.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
-            right.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            bottom.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bottom.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bottom.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            bottom.heightAnchor.constraint(equalToConstant: 1)
+            right.centerYAnchor.constraint(equalTo: view.centerYAnchor)
         ])
 
-        updateInspectorToolbarItem()
+        updateReaderPanelButtons()
         return view
     }
 
     private func makeReaderRoot() -> NSViewController {
+        makeRoot(split: splitViewController, rail: readerRail, seam: readerRailSeam)
+    }
+
+    private func makeRoot(split controller: NSViewController, rail: NSView, seam: ReaderHairline) -> NSViewController {
         let root = NSViewController()
         root.view = NSView(frame: NSRect(origin: .zero, size: window.frame.size))
-        root.addChild(splitViewController)
-        let split = splitViewController.view
-        let rail = readerRail
+        root.addChild(controller)
+        let split = controller.view
         // Keep the split view's pane widths from becoming the window's fitted minimum.
         split.translatesAutoresizingMaskIntoConstraints = true
         split.autoresizingMask = [.width, .height]
-        split.frame = NSRect(x: 0, y: 0, width: root.view.bounds.width, height: root.view.bounds.height - 40)
+        split.frame = NSRect(x: 0, y: 0, width: root.view.bounds.width, height: max(0, root.view.bounds.height - Self.readerRailHeight))
         root.view.addSubview(split)
         rail.autoresizingMask = [.width, .minYMargin]
-        rail.frame = NSRect(x: 0, y: split.frame.maxY, width: root.view.bounds.width, height: 40)
+        rail.frame = NSRect(x: 0, y: split.frame.maxY, width: root.view.bounds.width, height: Self.readerRailHeight)
+        // The seam belongs to the content below the rail, leaving equal space inside the rail.
+        seam.translatesAutoresizingMaskIntoConstraints = true
+        seam.autoresizingMask = [.width, .minYMargin]
+        seam.frame = NSRect(x: 0, y: rail.frame.minY - 1, width: rail.frame.width, height: 1)
+        root.view.addSubview(seam)
         root.view.addSubview(rail)
         return root
     }
 
     private func setReaderRailVisible(_ visible: Bool) {
+        window.toolbar?.isVisible = visible
         readerRail.isHidden = !visible
+        readerRailSeam.isHidden = !visible
         let size = readerRoot.view.bounds.size
-        let splitHeight = max(0, size.height - (visible ? 40 : 0))
+        let height = visible ? Self.readerRailHeight : 0
+        let splitHeight = max(0, size.height - height)
         splitViewController.view.frame = NSRect(x: 0, y: 0, width: size.width, height: splitHeight)
-        readerRail.frame = NSRect(x: 0, y: splitHeight, width: size.width, height: visible ? 40 : 0)
+        readerRail.frame = NSRect(x: 0, y: splitHeight, width: size.width, height: height)
+        readerRailSeam.frame = NSRect(x: 0, y: splitHeight - 1, width: size.width, height: 1)
     }
 
-    private func updateInspectorToolbarItem() {
-        let visible = inspectorSplitItem?.isCollapsed == false
-        railInspector?.isActive = visible
-        railInspector?.setAccessibilityValue(NSNumber(value: visible))
-        railInspector?.toolTip = visible ? "Hide PDF Inspector (⌥⌘B)" : "Show PDF Inspector (⌥⌘B)"
+    private func updateHomeSidebarButton() {
+        let isOpen = homeScreenController.splitViewController.splitViewItems.first?.isCollapsed == false
+        homeSidebarButton?.isActive = isOpen
+        homeSidebarButton?.setAccessibilityValue(NSNumber(value: isOpen))
+    }
+
+    private func updateReaderPanelButtons() {
+        let explorerOpen = explorerSplitItem?.isCollapsed == false
+        railExplorer?.isActive = explorerOpen
+        railExplorer?.setAccessibilityValue(NSNumber(value: explorerOpen))
+        railExplorer?.toolTip = explorerOpen ? "Hide Explorer (⌘B)" : "Show Explorer (⌘B)"
+
+        let inspectorOpen = inspectorSplitItem?.isCollapsed == false
+        railInspector?.isActive = inspectorOpen
+        railInspector?.setAccessibilityValue(NSNumber(value: inspectorOpen))
+        railInspector?.toolTip = inspectorOpen ? "Hide PDF Inspector (⌥⌘B)" : "Show PDF Inspector (⌥⌘B)"
     }
 
     @objc private func previousRailPage(_ sender: Any?) { pdfView.goToPreviousPage(sender) }
     @objc private func nextRailPage(_ sender: Any?) { pdfView.goToNextPage(sender) }
 
-    @objc private func showRailMarkup(_ sender: NSButton) {
+    @objc private func showRailMarkup(_ sender: NSControl) {
         let menu = NSMenu(title: "Markup")
         for (title, action) in [
             ("Highlight Selection", #selector(highlightSelection(_:))),
@@ -865,6 +976,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
 
     public func handleOpenURLs(_ urls: [URL]) {
         for url in urls {
+            if url.fragment != nil || url.scheme == "iridescence-reader" {
+                guard let request = ReaderOpenRequest(url: url) else { continue }
+                if request.requiresConfirmation {
+                    let alert = NSAlert()
+                    alert.messageText = "Open PDF from Another App?"
+                    alert.informativeText = "Open \(request.fileURL.path.debugDescription) at page \(request.pageIndex + 1)?"
+                    alert.addButton(withTitle: "Open PDF")
+                    alert.addButton(withTitle: "Cancel")
+                    guard alert.runModal() == .alertFirstButtonReturn else { continue }
+                }
+                openFile(at: request.fileURL)
+                guard let active = tabManager.activeTab,
+                      UIConstants.canonicalPath(active.path) == UIConstants.canonicalPath(request.fileURL.path),
+                      let page = pdfView.document?.page(at: request.pageIndex) else { continue }
+                pdfView.go(to: page)
+                continue
+            }
             var isDir: ObjCBool = false
             if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
                 openFolder(at: url)
@@ -1005,8 +1133,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         pdfPageThumbnailController.reload(for: nil)
         pdfOutlineController.loadOutline(from: nil)
         pdfSearchController.cancelAndReset()
-        tabBarView.isHidden = true
-        tabBarHeightConstraint.constant = 0
+        updateTabBarVisibility()
         window.isDocumentEdited = false
         window.title = url.lastPathComponent
         window.subtitle = "Workspace"
@@ -1070,7 +1197,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         if window.contentViewController !== readerRoot {
             (splitViewController.splitView as? ReaderSplitView)?.setSidebarWidthConstraint(0, visible: mode == .workspace)
             explorerSplitItem.isCollapsed = mode != .workspace
-            window.toolbar = nil
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             readerRoot.view.frame = window.contentView?.bounds ?? .zero
@@ -1080,6 +1206,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         }
 
         setReaderRailVisible(!isPresentationModeActive)
+        updateReaderPanelButtons()
         updateWindowTitleAndToolbar()
         // Replacing a root controller and showing its toolbar can change the
         // window's fitting size. Retain the frame the person chose.
@@ -1097,17 +1224,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         }
         let frame = window.frame
         contentMode = .home
+        window.toolbar?.isVisible = true
         homeScreenController.refreshContent()
-        homeScreenController.viewController.view.frame = window.contentView?.bounds ?? .zero
-        window.contentViewController = homeScreenController.viewController
         window.title = "Iridescence PDF Reader"
         window.subtitle = ""
-        window.titlebarAppearsTransparent = false
-        window.titleVisibility = .visible
-        if window.toolbar !== homeToolbar {
-            window.toolbar = homeToolbar
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        if window.contentViewController !== homeRoot {
+            homeRoot.view.frame = window.contentView?.bounds ?? .zero
+            window.contentViewController = homeRoot
         }
-        window.toolbar?.isVisible = true
+        updateHomeSidebarButton()
         window.setFrame(frame, display: true)
     }
 
@@ -1115,41 +1242,70 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
 
     public func switchToTab(at index: Int) {
         guard index >= 0, index < tabManager.tabCount else { return }
-        if let current = tabManager.activeTab {
+        if let current = tabManager.activeTab, contentMode != .home, pdfView.document === current.document {
             saveCurrentTabViewportState(into: current)
         }
         tabManager.activeIndex = index
-        if let nextTab = tabManager.activeTab {
-            if nextTab.mode == .workspace, let wsRoot = nextTab.workspaceRoot {
-                if workspaceController.rootNode?.path != wsRoot {
-                    workspaceController.loadWorkspace(rootURL: URL(fileURLWithPath: wsRoot))
-                    refreshPaletteWorkspaceFiles(root: wsRoot)
-                    beginIndexingWorkspace(rootPath: wsRoot)
-                }
-                setSidebar(explorerSplitItem, collapsed: false)
-                contentMode = .workspace
-                if SettingsManager.shared.autoRevealSidebar {
-                    workspaceController.revealFile(atPath: nextTab.path)
-                }
-            }
-            applyActiveTabToReader(restoreSavedPosition: false)
-            saveWorkspaceSession(root: nextTab.workspaceRoot)
+        displayActiveTab()
+    }
+
+    private func displayActiveTab() {
+        guard let tab = tabManager.activeTab else { return }
+        if tab.mode == .workspace, let root = tab.workspaceRoot, workspaceController.rootNode?.path != root {
+            workspaceController.loadWorkspace(rootURL: URL(fileURLWithPath: root))
+            refreshPaletteWorkspaceFiles(root: root)
+            beginIndexingWorkspace(rootPath: root)
         }
+        if contentMode != tab.mode {
+            transitionToReaderLayout(mode: tab.mode)
+        }
+        applyActiveTabToReader(restoreSavedPosition: false)
+        if tab.mode == .workspace && SettingsManager.shared.autoRevealSidebar {
+            workspaceController.revealFile(atPath: tab.path)
+        }
+        saveWorkspaceSession(root: tab.workspaceRoot)
     }
 
     public func closeTab(at index: Int) {
-        guard index >= 0, index < tabManager.tabCount else { return }
-        let closingTab = tabManager.tabs[index]
-        if waitForPDFSaves(in: [closingTab], then: { [weak self] in
-            guard let self, !closingTab.isEdited,
-                  let remainingIndex = self.tabManager.tabs.firstIndex(where: { $0 === closingTab }) else { return }
-            self.closeTab(at: remainingIndex)
-        }) { return }
-        guard confirmDiscardEdits(in: [closingTab]) else { return }
-        saveReadingPosition(for: closingTab.path)
+        guard tabManager.tabs.indices.contains(index) else { return }
+        closeTabs([tabManager.tabs[index]])
+    }
 
-        _ = tabManager.removeTab(at: index, recordClosed: SettingsManager.shared.reopenClosedTabs)
-        saveWorkspaceSession(root: closingTab.workspaceRoot)
+    public func closeOtherTabs(keeping index: Int) {
+        guard tabManager.tabs.indices.contains(index) else { return }
+        let kept = tabManager.tabs[index]
+        closeTabs(tabManager.tabs.filter { $0 !== kept }, keeping: kept)
+    }
+
+    public func closeAllTabs() {
+        closeTabs(tabManager.tabs)
+    }
+
+    private func closeTabs(_ requested: [TabSession], keeping kept: TabSession? = nil) {
+        let ids = Set(requested.map(ObjectIdentifier.init))
+        let closing = tabManager.tabs.filter { ids.contains(ObjectIdentifier($0)) }
+        guard !closing.isEmpty else { return }
+        if waitForPDFSaves(in: closing, then: { [weak self] in
+            guard closing.allSatisfy({ !$0.isEdited }) else { return }
+            self?.closeTabs(closing, keeping: kept)
+        }) { return }
+        guard confirmDiscardEdits(in: closing) else { return }
+
+        let active = tabManager.activeTab
+        if let active, contentMode != .home, pdfView.document === active.document {
+            saveCurrentTabViewportState(into: active)
+        }
+        let fallbackIndex = tabManager.activeIndex
+        for index in tabManager.tabs.indices.reversed() where ids.contains(ObjectIdentifier(tabManager.tabs[index])) {
+            tabManager.removeTab(at: index, recordClosed: SettingsManager.shared.reopenClosedTabs)
+        }
+        if let preferred = kept ?? active,
+           let index = tabManager.tabs.firstIndex(where: { $0 === preferred }) {
+            tabManager.activeIndex = index
+        } else {
+            tabManager.activeIndex = min(fallbackIndex, max(0, tabManager.tabCount - 1))
+        }
+
         if tabManager.tabCount == 0 {
             pdfView.document = nil
             pdfPageThumbnailController.reload(for: nil)
@@ -1160,30 +1316,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             updateTabBarVisibility()
             showHomeScreen(nil)
         } else {
-            applyActiveTabToReader(restoreSavedPosition: false)
-            saveWorkspaceSession(root: closingTab.workspaceRoot)
+            displayActiveTab()
         }
-    }
-
-    public func closeOtherTabs(keeping index: Int) {
-        guard index >= 0, index < tabManager.tabCount else { return }
-        let kept = tabManager.tabs[index]
-        let closing = tabManager.tabs.filter { $0 !== kept }
-        if waitForPDFSaves(in: closing, then: { [weak self] in
-            guard let self, closing.allSatisfy({ !$0.isEdited }),
-                  let remainingIndex = self.tabManager.tabs.firstIndex(where: { $0 === kept }) else { return }
-            self.closeOtherTabs(keeping: remainingIndex)
-        }) { return }
-        guard confirmDiscardEdits(in: closing) else { return }
-        let targetPath = kept.path
-        for i in (0..<tabManager.tabCount).reversed() {
-            if tabManager.tabs[i].path != targetPath {
-                _ = tabManager.removeTab(at: i, recordClosed: true)
-            }
+        for root in Set(closing.compactMap(\.workspaceRoot)) {
+            saveWorkspaceSession(root: root)
         }
-        tabManager.activeIndex = 0
-        applyActiveTabToReader(restoreSavedPosition: false)
-        saveWorkspaceSession(root: tabManager.activeTab?.workspaceRoot)
     }
 
     public func selectNextTab() {
@@ -1250,7 +1387,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
 
     private func updateTabBarVisibility() {
         tabBarView.rebuild(from: tabManager)
-        let shouldShow = tabManager.tabCount >= 1
+        let shouldShow = contentMode == .workspace || tabManager.tabCount >= 1
         tabBarView.isHidden = !shouldShow
         tabBarHeightConstraint.constant = shouldShow ? TabBarView.barHeight : 0.0
     }
@@ -1379,12 +1516,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             let curPageIdx = pdfView.currentPage.map { doc.index(for: $0) } ?? 0
             let safeIdx = (curPageIdx == NSNotFound || curPageIdx < 0) ? 0 : curPageIdx
             window.subtitle = "Page \(safeIdx + 1) of \(doc.pageCount)"
-            railPage.stringValue = "\(safeIdx + 1) / \(doc.pageCount)"
+            railPage.stringValue = "Page \(safeIdx + 1) of \(doc.pageCount)"
+            railPage.isHidden = false
         } else {
             railTitle.stringValue = window.title.isEmpty ? "Workspace" : window.title
             railTitle.toolTip = nil
             railPage.stringValue = ""
+            railPage.isHidden = true
         }
+        railPreviousPage?.isEnabled = pdfView.canGoToPreviousPage
+        railNextPage?.isEnabled = pdfView.canGoToNextPage
         if inspectorModeIndex == 0 {
             rightSidebarModeLabel.stringValue = "Pages · \(pdfView.document?.pageCount ?? 0)"
         }
@@ -1539,7 +1680,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             split?.setInitialSidebarWidth(index, pane: item.viewController.view, width: initialSidebarWidth(for: item))
             split?.setSidebarWidthConstraint(index, visible: true)
         }
-        updateInspectorToolbarItem()
+        updateReaderPanelButtons()
         if window.frame != frame {
             window.setFrame(frame, display: false)
         }
@@ -1663,10 +1804,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     }
 
     @objc public func saveDocument(_ sender: Any?) {
-        guard let tab = tabManager.activeTab else { return }
+        guard let tab = tabManager.activeTab, tab.isEdited else { return }
         if AnnotationsManager.isMasterProtectedPath(tab.path) {
             saveDocumentAs(sender)
-        } else if tab.isEdited {
+        } else {
             queuePDFSave(for: tab)
         }
     }
@@ -1731,7 +1872,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
             self.saveDocumentAs(nil)
         }) { return }
         let defaultName = URL(fileURLWithPath: active.path).lastPathComponent
-        guard let destPath = AnnotationsManager.runSavePanel(defaultFilename: defaultName.isEmpty ? "Document.pdf" : defaultName) else {
+        guard let destPath = AnnotationsManager.runSavePanel(
+            defaultFilename: defaultName.isEmpty ? "Document.pdf" : defaultName,
+            sourceIsReadOnly: AnnotationsManager.isMasterProtectedPath(active.path)
+        ) else {
             return
         }
         do {
@@ -1896,6 +2040,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
     @objc public func toggleLeftSidebar(_ sender: Any?) {
         if contentMode == .home {
             homeScreenController.toggleSidebar()
+            updateHomeSidebarButton()
             return
         }
         setSidebar(explorerSplitItem, collapsed: !explorerSplitItem.isCollapsed)

@@ -34,7 +34,7 @@ jobs:
       - name: Validate release version alignment
         run: |
           set -euo pipefail
-          RELEASE_VERSION="2.2.0"
+          RELEASE_VERSION="2.3.0"
           REF_NAME="${{ github.ref_name }}"
           if [[ "$REF_NAME" == v* ]]; then
             TAG_VERSION="${REF_NAME#v}"
@@ -110,7 +110,7 @@ jobs:
 
           ### What's new
           - Redesigned the Library home, reader toolbar, and inspector in light and dark mode.
-          - Added a compact 40-point reading toolbar with navigation, zoom, markup, and inline page status.
+          - Centred the 52-point reading toolbar and refined navigation, zoom, and markup controls.
           - The workspace picker marks the current folder and keeps recent workspaces one click away.
           - Improved controls and keyboard focus in Settings.
           - Save PDF annotation additions and deletions directly to the original when writable, with conflict protection.

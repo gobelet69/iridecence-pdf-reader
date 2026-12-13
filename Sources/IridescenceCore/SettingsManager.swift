@@ -28,6 +28,7 @@ public enum SettingsKeys {
     public static let recentItems = "RecentItems"
     public static let recentWorkspaces = "RecentWorkspaces"
     public static let favoriteFiles = "FavoriteFiles"
+    static let homeFavorites = "HomeFavorites"
     public static let userBookmarksV2 = "UserBookmarks_v2"
     public static let rightSidebarMode = "RightSidebarMode"
 }

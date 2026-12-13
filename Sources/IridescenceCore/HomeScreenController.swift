@@ -58,6 +58,105 @@ public struct HomeDocumentEntry: Sendable, Equatable {
     public let lastReadTime: Double
 }
 
+struct HomeFavorite: Codable, Equatable {
+    let path: String
+    let isWorkspace: Bool
+
+    var key: String {
+        UIConstants.canonicalPath(isWorkspace ? path : ICloudCoordinator.logicalURL(for: URL(fileURLWithPath: path)).path)
+    }
+
+    @MainActor
+    static func load() -> [Self] {
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: SettingsKeys.homeFavorites),
+           let items = try? PropertyListDecoder().decode([Self].self, from: data) {
+            return items
+        }
+        let legacy = defaults.stringArray(forKey: SettingsKeys.favoriteFiles) ?? []
+        var seen = Set<String>()
+        return legacy.map { Self(path: $0, isWorkspace: false) }.filter { seen.insert($0.key).inserted }
+    }
+
+    @MainActor
+    static func save(_ items: [Self]) {
+        guard let data = try? PropertyListEncoder().encode(items) else { return }
+        UserDefaults.standard.set(data, forKey: SettingsKeys.homeFavorites)
+    }
+}
+
+@MainActor
+private final class HomeFavoritesLayout: NSCollectionViewFlowLayout {
+    override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
+        newBounds.width != collectionView?.bounds.width || super.shouldInvalidateLayout(forBoundsChange: newBounds)
+    }
+}
+
+@MainActor
+private final class FavoriteTileView: NSView {
+    var onOpen: (() -> Void)?
+
+    override func draw(_ dirtyRect: NSRect) {
+        ReaderAppearance.drawActiveControl(in: bounds, radius: 6, pixel: 1 / (window?.backingScaleFactor ?? 1))
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onOpen else { return false }
+        onOpen()
+        return true
+    }
+}
+
+@MainActor
+private final class FavoriteTileItem: NSCollectionViewItem {
+    static let identifier = NSUserInterfaceItemIdentifier("HomeFavoriteTile")
+
+    override func loadView() {
+        let tile = FavoriteTileView()
+        tile.setAccessibilityElement(true)
+        tile.setAccessibilityRole(.button)
+        tile.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(openTile(_:))))
+
+        let icon = NSImageView()
+        icon.contentTintColor = .secondaryLabelColor
+        icon.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let label = NSTextField(labelWithString: "")
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        tile.addSubview(icon)
+        tile.addSubview(label)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 10),
+            icon.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
+            label.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -8),
+            label.centerYAnchor.constraint(equalTo: tile.centerYAnchor)
+        ])
+        view = tile
+        imageView = icon
+        textField = label
+    }
+
+    func configure(for entry: HomeDocumentEntry, open: @escaping () -> Void) {
+        let tile = view as? FavoriteTileView
+        tile?.onOpen = open
+        tile?.toolTip = entry.title
+        tile?.setAccessibilityLabel(entry.title)
+        tile?.setAccessibilityHelp(entry.isWorkspaceFolder ? "Open workspace" : "Open PDF")
+        textField?.stringValue = entry.title
+        imageView?.image = NSImage(systemSymbolName: entry.isWorkspaceFolder ? "folder" : "doc.richtext",
+                                   accessibilityDescription: nil)
+    }
+
+    @objc private func openTile(_ sender: Any?) {
+        _ = view.accessibilityPerformPress()
+    }
+}
+
 /// Plain document symbol used in Home Screen rows.
 @MainActor
 private final class HomeRowIconBadgeView: NSView {
@@ -91,7 +190,8 @@ private final class HomeRowIconBadgeView: NSView {
 /// Native source list and document list with a compact heading,
 /// search filter, `Open Folder…` and `Open PDF…` buttons, and rich document/workspace rows.
 @MainActor
-public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
+public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate,
+                                         NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout {
     public let splitViewController: NSSplitViewController
     public let sidebarOutlineView: NSOutlineView
     public let documentTableView: NSTableView
@@ -108,6 +208,17 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
     public var onSelectFileURL: ((URL) -> Void)?
     public var onSelectWorkspaceURL: ((URL) -> Void)?
 
+    private static let favoriteLimit = 9
+    private static let favoriteTileHeight: CGFloat = 34
+    private static let favoriteSpacing: CGFloat = 6
+    private static let favoriteDragType = NSPasteboard.PasteboardType("org.111iridescence.favorite-order")
+    let favoriteGrid = NSCollectionView()
+    private let favoritesSection = NSStackView()
+    private let seeMoreFavorites = ReaderChromeButton()
+    private var favoriteGridHeight: NSLayoutConstraint?
+    private var favoriteSectionGap: NSLayoutConstraint?
+    private var favoritePreview: [HomeDocumentEntry] = []
+
     private let sidebarHover = HoverCoordinator()
     private let tableHover = HoverCoordinator()
     private var filterText: String = ""
@@ -122,7 +233,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         self.emptyStateView = EmptyStateView(
             symbolName: "doc.richtext",
             title: "Welcome to Iridescence PDF Reader",
-            subtitle: "Click “Open PDF…” or “Open Folder…” above, or drag a PDF or workspace folder into this window"
+            subtitle: "Click “Open PDF…” or “Open Folder…” in the sidebar, or drag a PDF or workspace folder into this window"
         )
         super.init()
         setupLayout()
@@ -135,7 +246,14 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
 
     func toggleSidebar() {
         guard let sidebar = splitViewController.splitViewItems.first else { return }
+        let view = splitViewController.view
+        let frame = view.window?.frame
         sidebar.isCollapsed.toggle()
+        if let frame, let window = view.window, window.frame != frame {
+            window.setFrame(frame, display: false)
+        }
+        view.layoutSubtreeIfNeeded()
+        favoriteGrid.collectionViewLayout?.invalidateLayout()
     }
 
     private func setupLayout() {
@@ -157,7 +275,8 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         sidebarOutlineView.action = #selector(sidebarClicked(_:))
 
         let sidebarScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 560))
-        sidebarScroll.hasVerticalScroller = false
+        sidebarScroll.hasVerticalScroller = true
+        sidebarScroll.autohidesScrollers = true
         sidebarScroll.documentView = sidebarOutlineView
         sidebarScroll.drawsBackground = false
         sidebarScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -167,15 +286,32 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         sidebarEffect.blendingMode = .behindWindow
         sidebarEffect.state = .followsWindowActiveState
 
-        ReaderAppearance.applyPanelBackground(to: sidebarEffect, color: ReaderAppearance.panel.withAlphaComponent(0.82))
+        ReaderAppearance.applyPanelBackground(to: sidebarEffect, color: ReaderAppearance.panel)
         sidebarEffect.addSubview(sidebarScroll)
 
-        NSLayoutConstraint.activate([
+        let openFolderBtn = libraryButton("Open Folder…", symbol: "folder.badge.plus", action: #selector(openFolderClicked(_:)))
+        openFolderBtn.setAccessibilityIdentifier("home.openFolder")
+        let openPDFBtn = libraryButton("Open PDF…", symbol: "doc.badge.plus", action: #selector(openPDFClicked(_:)))
+        openPDFBtn.setAccessibilityIdentifier("home.openPDF")
+        openPDFBtn.keyEquivalent = "\r"
 
-            sidebarScroll.topAnchor.constraint(equalTo: sidebarEffect.safeAreaLayoutGuide.topAnchor, constant: 8),
+        let sidebarActions = NSStackView(views: [openPDFBtn, openFolderBtn])
+        sidebarActions.orientation = .vertical
+        sidebarActions.alignment = .leading
+        sidebarActions.spacing = 6
+        sidebarActions.translatesAutoresizingMaskIntoConstraints = false
+        sidebarEffect.addSubview(sidebarActions)
+
+        NSLayoutConstraint.activate([
+            sidebarScroll.topAnchor.constraint(equalTo: sidebarEffect.topAnchor, constant: 8),
             sidebarScroll.leadingAnchor.constraint(equalTo: sidebarEffect.leadingAnchor),
             sidebarScroll.trailingAnchor.constraint(equalTo: sidebarEffect.trailingAnchor),
-            sidebarScroll.bottomAnchor.constraint(equalTo: sidebarEffect.bottomAnchor)
+            sidebarScroll.bottomAnchor.constraint(equalTo: sidebarActions.topAnchor, constant: -12),
+            sidebarActions.leadingAnchor.constraint(equalTo: sidebarEffect.leadingAnchor, constant: 12),
+            sidebarActions.trailingAnchor.constraint(equalTo: sidebarEffect.trailingAnchor, constant: -12),
+            sidebarActions.bottomAnchor.constraint(equalTo: sidebarEffect.bottomAnchor, constant: -12),
+            openPDFBtn.widthAnchor.constraint(equalTo: sidebarActions.widthAnchor),
+            openFolderBtn.widthAnchor.constraint(equalTo: sidebarActions.widthAnchor)
         ])
 
         let sidebarVC = NSViewController()
@@ -196,9 +332,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
 
         let listHeader = NSView()
         listHeader.translatesAutoresizingMaskIntoConstraints = false
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
+        let separator = ReaderHairline(vertical: false)
 
         sectionTitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         sectionTitleLabel.textColor = .labelColor
@@ -207,34 +341,11 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         sectionTitleLabel.lineBreakMode = .byTruncatingTail
         sectionTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        filterField.placeholderString = "Filter documents…"
+        filterField.placeholderString = "Filter library…"
         filterField.controlSize = .regular
         filterField.font = .systemFont(ofSize: 12.0)
         filterField.delegate = self
         filterField.setAccessibilityLabel("Filter documents")
-
-        let openFolderBtn = NSButton(title: "Open Folder…", target: self, action: #selector(openFolderClicked(_:)))
-        openFolderBtn.bezelStyle = .rounded
-        openFolderBtn.controlSize = .regular
-        openFolderBtn.setAccessibilityIdentifier("home.openFolder")
-        openFolderBtn.imagePosition = .imageLeading
-        if let fImg = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: "Open Workspace Folder") {
-            openFolderBtn.image = fImg
-            openFolderBtn.contentTintColor = NSColor.secondaryLabelColor
-        }
-        openFolderBtn.translatesAutoresizingMaskIntoConstraints = false
-
-        let openPDFBtn = NSButton(title: "Open PDF…", target: self, action: #selector(openPDFClicked(_:)))
-        openPDFBtn.bezelStyle = .rounded
-        openPDFBtn.controlSize = .regular
-        openPDFBtn.bezelColor = ReaderAppearance.neutralControlFill
-        openPDFBtn.setAccessibilityIdentifier("home.openPDF")
-        openPDFBtn.keyEquivalent = "\r"
-        openPDFBtn.imagePosition = .imageLeading
-        if let pImg = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: "Open PDF Document") {
-            openPDFBtn.image = pImg
-        }
-        openPDFBtn.translatesAutoresizingMaskIntoConstraints = false
 
         let docCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("HomeDocCol"))
         docCol.width = 640.0
@@ -255,6 +366,8 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         let menu = NSMenu(title: "HomeContext")
         menu.delegate = self
         documentTableView.menu = menu
+        documentTableView.registerForDraggedTypes([Self.favoriteDragType])
+        documentTableView.setDraggingSourceOperationMask(.move, forLocal: true)
 
         let trackingArea = NSTrackingArea(
             rect: documentTableView.bounds,
@@ -269,6 +382,13 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         documentScrollView.drawsBackground = false
         documentScrollView.translatesAutoresizingMaskIntoConstraints = false
         documentScrollView.contentView.postsBoundsChangedNotifications = true
+        documentScrollView.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(documentViewportResized(_:)),
+            name: NSView.frameDidChangeNotification,
+            object: documentScrollView.contentView
+        )
 
         NotificationCenter.default.addObserver(
             self,
@@ -277,27 +397,26 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             object: documentScrollView.contentView
         )
 
-        for view in [sectionTitleLabel, openPDFBtn, openFolderBtn] {
-            listHeader.addSubview(view)
-        }
-        for view in [listHeader, separator, documentScrollView, emptyStateView] {
+        listHeader.addSubview(sectionTitleLabel)
+        configureFavoritesSection()
+        let favoritesGap = listHeader.topAnchor.constraint(equalTo: favoritesSection.bottomAnchor)
+        favoriteSectionGap = favoritesGap
+        for view in [favoritesSection, listHeader, separator, documentScrollView, emptyStateView] {
             rightEffect.addSubview(view)
         }
 
         NSLayoutConstraint.activate([
-            listHeader.topAnchor.constraint(equalTo: rightEffect.safeAreaLayoutGuide.topAnchor, constant: 12),
+            favoritesSection.topAnchor.constraint(equalTo: rightEffect.topAnchor, constant: 12),
+            favoritesSection.leadingAnchor.constraint(equalTo: listHeader.leadingAnchor),
+            favoritesSection.trailingAnchor.constraint(equalTo: listHeader.trailingAnchor),
+            favoritesGap,
             listHeader.leadingAnchor.constraint(equalTo: rightEffect.leadingAnchor, constant: 32),
             listHeader.trailingAnchor.constraint(equalTo: rightEffect.trailingAnchor, constant: -32),
             listHeader.heightAnchor.constraint(equalToConstant: 32),
 
             sectionTitleLabel.centerYAnchor.constraint(equalTo: listHeader.centerYAnchor),
             sectionTitleLabel.leadingAnchor.constraint(equalTo: listHeader.leadingAnchor),
-            sectionTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: openPDFBtn.leadingAnchor, constant: -16),
-
-            openFolderBtn.centerYAnchor.constraint(equalTo: listHeader.centerYAnchor),
-            openFolderBtn.trailingAnchor.constraint(equalTo: listHeader.trailingAnchor),
-            openPDFBtn.centerYAnchor.constraint(equalTo: openFolderBtn.centerYAnchor),
-            openPDFBtn.trailingAnchor.constraint(equalTo: openFolderBtn.leadingAnchor, constant: -8),
+            sectionTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: listHeader.trailingAnchor),
 
             separator.topAnchor.constraint(equalTo: listHeader.bottomAnchor, constant: 8),
             separator.leadingAnchor.constraint(equalTo: listHeader.leadingAnchor),
@@ -324,7 +443,90 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         splitViewController.addSplitViewItem(rightItem)
 
         sidebarOutlineView.reloadData()
-        sidebarOutlineView.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    }
+
+    private func libraryButton(_ title: String, symbol: String, action: Selector) -> ReaderChromeButton {
+        let button = ReaderChromeButton()
+        button.title = title
+        button.target = self
+        button.action = action
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.imageHugsTitle = true
+        button.font = .systemFont(ofSize: 12, weight: .medium)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.heightAnchor.constraint(equalToConstant: ReaderAppearance.paneControlHeight).isActive = true
+        button.isActive = true
+        return button
+    }
+
+    private func configureFavoritesSection() {
+        favoritesSection.orientation = .vertical
+        favoritesSection.alignment = .leading
+        favoritesSection.detachesHiddenViews = true
+        favoritesSection.spacing = 6
+        favoritesSection.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = NSTextField(labelWithString: "Favorites")
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        seeMoreFavorites.title = "See More"
+        seeMoreFavorites.font = .systemFont(ofSize: 12, weight: .medium)
+        seeMoreFavorites.target = self
+        seeMoreFavorites.action = #selector(showFavoriteLibrary(_:))
+        seeMoreFavorites.setAccessibilityIdentifier("home.favorites.more")
+        let heading = NSStackView(views: [title, NSView(), seeMoreFavorites])
+        heading.alignment = .centerY
+        heading.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        title.setContentHuggingPriority(.required, for: .horizontal)
+        seeMoreFavorites.setContentHuggingPriority(.required, for: .horizontal)
+        favoritesSection.addArrangedSubview(heading)
+        heading.widthAnchor.constraint(equalTo: favoritesSection.widthAnchor).isActive = true
+
+        let layout = HomeFavoritesLayout()
+        layout.minimumInteritemSpacing = Self.favoriteSpacing
+        layout.minimumLineSpacing = Self.favoriteSpacing
+        favoriteGrid.collectionViewLayout = layout
+        favoriteGrid.backgroundColors = [.clear]
+        favoriteGrid.autoresizingMask = [.width]
+        favoriteGrid.isSelectable = true
+        favoriteGrid.dataSource = self
+        favoriteGrid.delegate = self
+        favoriteGrid.register(FavoriteTileItem.self, forItemWithIdentifier: FavoriteTileItem.identifier)
+        favoriteGrid.registerForDraggedTypes([Self.favoriteDragType])
+        favoriteGrid.setDraggingSourceOperationMask(.move, forLocal: true)
+        favoriteGrid.setAccessibilityLabel("Pinned favorites")
+        let container = NSScrollView()
+        container.drawsBackground = false
+        container.documentView = favoriteGrid
+        container.hasVerticalScroller = false
+        container.hasHorizontalScroller = false
+        favoritesSection.addArrangedSubview(container)
+        container.widthAnchor.constraint(equalTo: favoritesSection.widthAnchor).isActive = true
+        let height = container.heightAnchor.constraint(equalToConstant: 0)
+        favoriteGridHeight = height
+        height.isActive = true
+    }
+
+    @objc private func showFavoriteLibrary(_ sender: Any?) {
+        activateCategory(.favorites)
+    }
+
+    private func activateCategory(_ category: HomeSidebarItem) {
+        guard activeCategory != category else { return }
+        activeCategory = category
+        sidebarOutlineView.reloadData()
+        refreshContent()
+    }
+
+    private func updateFavoritePreview(_ entries: [HomeDocumentEntry]) {
+        let show = activeCategory == .home && !entries.isEmpty
+        favoritePreview = show ? Array(entries.prefix(Self.favoriteLimit)) : []
+        let rows = (favoritePreview.count + 2) / 3
+        favoriteGridHeight?.constant = CGFloat(rows) * Self.favoriteTileHeight + CGFloat(max(0, rows - 1)) * Self.favoriteSpacing
+        favoriteSectionGap?.constant = show ? 14 : 0
+        seeMoreFavorites.isHidden = entries.count <= Self.favoriteLimit
+        for subview in favoritesSection.arrangedSubviews { subview.isHidden = !show }
+        favoriteGrid.reloadData()
     }
 
     // MARK: - Data Loading & Filtering
@@ -335,7 +537,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
 
         // Keep active sidebar category selected visually
         if let activeRow = HomeSidebarItem.allCases.firstIndex(of: activeCategory) {
-            if sidebarOutlineView.selectedRow != activeRow {
+            if activeRow < sidebarOutlineView.numberOfRows && sidebarOutlineView.selectedRow != activeRow {
                 sidebarOutlineView.selectRowIndexes(IndexSet(integer: activeRow), byExtendingSelection: false)
             }
         }
@@ -345,8 +547,8 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             ?? defaults.stringArray(forKey: SettingsKeys.recentItems)
             ?? []
         let recentWorkspaces = defaults.stringArray(forKey: SettingsKeys.recentWorkspaces) ?? []
-        let favoriteList = defaults.stringArray(forKey: SettingsKeys.favoriteFiles) ?? []
-        let favoriteSet = Set(favoriteList.map(UIConstants.canonicalPath))
+        let favorites = HomeFavorite.load()
+        let favoriteSet = Set(favorites.map(\.key))
 
         var entries: [HomeDocumentEntry] = []
 
@@ -407,12 +609,22 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
                 title: title.isEmpty ? rawPath : title,
                 subtitle: CommandPaletteController.formatPathSubtitle(rawPath),
                 isWorkspaceFolder: true,
-                isFavorite: false,
+                isFavorite: favoriteSet.contains(UIConstants.canonicalPath(rawPath)),
                 progressBadge: "Workspace",
                 iCloudStatus: .local,
                 lastReadTime: 0
             )
         }
+
+        let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        func matchesQuery(_ entry: HomeDocumentEntry) -> Bool {
+            query.isEmpty || entry.title.localizedCaseInsensitiveContains(query)
+                || entry.subtitle.localizedCaseInsensitiveContains(query)
+        }
+        let favoriteEntries = activeCategory == .home || activeCategory == .favorites
+            ? favorites.map { $0.isWorkspace ? makeWorkspaceEntry($0.path) : makeFileEntry($0.path) }.filter(matchesQuery)
+            : []
+        updateFavoritePreview(favoriteEntries)
 
         switch activeCategory {
         case .home:
@@ -434,7 +646,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             entries = recentFiles.map(makeFileEntry)
 
         case .favorites:
-            entries = favoriteList.map(makeFileEntry)
+            entries = favoriteEntries
 
         case .localFiles:
             entries = recentFiles.filter { !$0.contains("Mobile Documents") && !$0.contains("iCloud") }.map(makeFileEntry)
@@ -449,14 +661,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             break
         }
 
-        let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty {
-            entries = entries.filter {
-                $0.title.localizedCaseInsensitiveContains(query) || $0.subtitle.localizedCaseInsensitiveContains(query)
-            }
-        }
-
-        displayedEntries = entries
+        displayedEntries = entries.filter(matchesQuery)
         documentTableView.reloadData()
 
         let isEmpty = displayedEntries.isEmpty
@@ -467,8 +672,8 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             case .favorites:
                 emptyStateView.updateContent(
                     symbolName: "star.circle",
-                    title: "No favorite documents yet",
-                    subtitle: "Click the star icon next to any recent PDF to pin it to Favorites"
+                    title: query.isEmpty ? "No favorites yet" : "No matching favorites",
+                    subtitle: query.isEmpty ? "Use the star next to a PDF or workspace to pin it." : "Try clearing the library filter."
                 )
             case .iCloudDrive:
                 emptyStateView.updateContent(
@@ -480,14 +685,14 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
                 emptyStateView.updateContent(
                     symbolName: "square.grid.2x2",
                     title: "No workspaces opened yet",
-                    subtitle: "Click “Open Folder…” above to mount a project directory"
+                    subtitle: "Click “Open Folder…” in the sidebar to mount a project directory"
                 )
             default:
                 emptyStateView.updateContent(
                     symbolName: "doc.richtext",
                     title: query.isEmpty ? "Ready to Read" : "No matching documents",
                     subtitle: query.isEmpty
-                        ? "Click “Open PDF…” or “Open Folder…” above, or drag a PDF or folder into this window"
+                        ? "Click “Open PDF…” or “Open Folder…” in the sidebar, or drag a PDF or folder into this window"
                         : "Try clearing the filter text above"
                 )
             }
@@ -585,10 +790,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
               let num = sidebarOutlineView.item(atRow: row) as? NSNumber,
               let cat = HomeSidebarItem(rawValue: num.intValue),
               !cat.isHeader else { return }
-        activeCategory = cat
-        sidebarOutlineView.reloadData()
-        sidebarOutlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        refreshContent()
+        activateCategory(cat)
     }
 
     public func outlineViewSelectionDidChange(_ notification: Notification) {
@@ -597,12 +799,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
               let num = sidebarOutlineView.item(atRow: row) as? NSNumber,
               let cat = HomeSidebarItem(rawValue: num.intValue),
               !cat.isHeader else { return }
-        if activeCategory != cat {
-            activeCategory = cat
-            sidebarOutlineView.reloadData()
-            sidebarOutlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            refreshContent()
-        }
+        activateCategory(cat)
     }
 
     // MARK: - Document Table NSTableViewDataSource & Delegate
@@ -667,25 +864,16 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         let badgeStyle: MetadataBadge.Style = entry.iCloudStatus == .failed ? .error : .neutral
         let pillBadge = MetadataBadge(text: entry.progressBadge, style: badgeStyle)
 
-        let favBtn = NSButton(title: "", target: self, action: #selector(toggleFavoriteClicked(_:)))
+        let favBtn = ReaderChromeButton()
+        favBtn.target = self
+        favBtn.action = #selector(toggleFavoriteClicked(_:))
         favBtn.tag = row
-        favBtn.isBordered = false
-        favBtn.toolTip = entry.isWorkspaceFolder ? "Open Workspace" : (entry.isFavorite ? "Remove from Favorites" : "Add to Favorites")
+        let favoriteAction = entry.isFavorite ? "Remove from Favorites" : "Add to Favorites"
+        favBtn.toolTip = favoriteAction
+        favBtn.setAccessibilityLabel(favoriteAction)
         favBtn.translatesAutoresizingMaskIntoConstraints = false
-        if entry.isWorkspaceFolder {
-            favBtn.isHidden = false
-            if let chevImg = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Open Workspace") {
-                favBtn.image = chevImg
-                favBtn.contentTintColor = .tertiaryLabelColor
-            }
-        } else {
-            favBtn.isHidden = false
-            let starName = entry.isFavorite ? "star.fill" : "star"
-            if let starImg = NSImage(systemSymbolName: starName, accessibilityDescription: "Toggle Favorite") {
-                favBtn.image = starImg
-                favBtn.contentTintColor = entry.isFavorite ? .labelColor : .secondaryLabelColor
-            }
-        }
+        favBtn.image = NSImage(systemSymbolName: entry.isFavorite ? "star.fill" : "star", accessibilityDescription: nil)
+        favBtn.contentTintColor = entry.isFavorite ? .labelColor : .secondaryLabelColor
 
         let rowSeparator = NSBox()
         rowSeparator.boxType = .custom
@@ -748,7 +936,10 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
 
     private func openEntryAtRow(_ row: Int) {
         guard row >= 0, row < displayedEntries.count else { return }
-        let entry = displayedEntries[row]
+        openEntry(displayedEntries[row])
+    }
+
+    private func openEntry(_ entry: HomeDocumentEntry) {
         let url = URL(fileURLWithPath: entry.path)
         if entry.isWorkspaceFolder {
             onSelectWorkspaceURL?(url)
@@ -761,24 +952,108 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         let row = sender.tag
         guard row >= 0, row < displayedEntries.count else { return }
         let entry = displayedEntries[row]
-        if entry.isWorkspaceFolder {
-            onSelectWorkspaceURL?(URL(fileURLWithPath: entry.path))
-        } else {
-            toggleFavorite(forPath: entry.path)
-        }
+        toggleFavorite(forPath: entry.path, isWorkspace: entry.isWorkspaceFolder)
     }
 
-    public func toggleFavorite(forPath rawPath: String) {
-        let normTarget = UIConstants.canonicalPath(rawPath)
-        let defaults = UserDefaults.standard
-        var favs = defaults.stringArray(forKey: SettingsKeys.favoriteFiles) ?? []
-        if let idx = favs.firstIndex(where: { UIConstants.canonicalPath($0) == normTarget }) {
-            favs.remove(at: idx)
+    public func toggleFavorite(forPath path: String, isWorkspace: Bool = false) {
+        let favorite = HomeFavorite(path: path, isWorkspace: isWorkspace)
+        var favorites = HomeFavorite.load()
+        let key = favorite.key
+        if let index = favorites.firstIndex(where: { $0.key == key }) {
+            favorites.remove(at: index)
         } else {
-            favs.insert(rawPath, at: 0)
+            favorites.insert(favorite, at: 0)
         }
-        defaults.set(favs, forKey: SettingsKeys.favoriteFiles)
+        HomeFavorite.save(favorites)
         refreshContent()
+    }
+
+    @discardableResult
+    func moveFavorite(path: String, relativeTo targetPath: String, after: Bool) -> Bool {
+        var favorites = HomeFavorite.load()
+        guard path != targetPath, let source = favorites.firstIndex(where: { $0.path == path }),
+              favorites.contains(where: { $0.path == targetPath }) else { return false }
+        let favorite = favorites.remove(at: source)
+        guard let target = favorites.firstIndex(where: { $0.path == targetPath }) else { return false }
+        favorites.insert(favorite, at: target + (after ? 1 : 0))
+        HomeFavorite.save(favorites)
+        refreshContent()
+        return true
+    }
+
+    private func favoriteWriter(_ path: String) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setString(path, forType: Self.favoriteDragType)
+        return item
+    }
+
+    public func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard activeCategory == .favorites, displayedEntries.indices.contains(row) else { return nil }
+        return favoriteWriter(displayedEntries[row].path)
+    }
+
+    public func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                          proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        guard activeCategory == .favorites, (info.draggingSource as? NSTableView) === tableView,
+              row >= 0, row <= displayedEntries.count else { return [] }
+        tableView.setDropRow(row, dropOperation: .above)
+        return .move
+    }
+
+    public func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                          dropOperation: NSTableView.DropOperation) -> Bool {
+        guard activeCategory == .favorites, (info.draggingSource as? NSTableView) === tableView,
+              let path = info.draggingPasteboard.string(forType: Self.favoriteDragType) else { return false }
+        if displayedEntries.indices.contains(row) {
+            return moveFavorite(path: path, relativeTo: displayedEntries[row].path, after: false)
+        }
+        guard row == displayedEntries.count, let last = displayedEntries.last else { return false }
+        return moveFavorite(path: path, relativeTo: last.path, after: true)
+    }
+
+    public func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+        favoritePreview.count
+    }
+
+    public func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+        let item = collectionView.makeItem(withIdentifier: FavoriteTileItem.identifier, for: indexPath)
+        if let tile = item as? FavoriteTileItem, favoritePreview.indices.contains(indexPath.item) {
+            let entry = favoritePreview[indexPath.item]
+            tile.configure(for: entry) { [weak self] in self?.openEntry(entry) }
+        }
+        return item
+    }
+
+    public func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+                               sizeForItemAt indexPath: IndexPath) -> NSSize {
+        let available = (collectionView.enclosingScrollView?.contentSize.width ?? collectionView.bounds.width)
+        return NSSize(width: max(1, floor((available - 2 * Self.favoriteSpacing) / 3)), height: Self.favoriteTileHeight)
+    }
+
+    public func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
+        guard favoritePreview.indices.contains(indexPath.item) else { return nil }
+        return favoriteWriter(favoritePreview[indexPath.item].path)
+    }
+
+    public func collectionView(_ collectionView: NSCollectionView, validateDrop info: NSDraggingInfo,
+                               proposedIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
+                               dropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
+        guard (info.draggingSource as? NSCollectionView) === collectionView, !favoritePreview.isEmpty else { return [] }
+        return .move
+    }
+
+    public func collectionView(_ collectionView: NSCollectionView, acceptDrop info: NSDraggingInfo,
+                               indexPath: IndexPath, dropOperation: NSCollectionView.DropOperation) -> Bool {
+        guard (info.draggingSource as? NSCollectionView) === collectionView,
+              let path = info.draggingPasteboard.string(forType: Self.favoriteDragType),
+              let last = favoritePreview.last else { return false }
+        if favoritePreview.indices.contains(indexPath.item) {
+            let target = favoritePreview[indexPath.item]
+            let sourceIndex = favoritePreview.firstIndex(where: { $0.path == path }) ?? indexPath.item
+            let after = dropOperation == .on && sourceIndex < indexPath.item
+            return moveFavorite(path: path, relativeTo: target.path, after: after)
+        }
+        return moveFavorite(path: path, relativeTo: last.path, after: true)
     }
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
@@ -792,13 +1067,20 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         openItem.tag = row
         menu.addItem(openItem)
 
-        if !entry.isWorkspaceFolder {
-            let favTitle = entry.isFavorite ? "Remove from Favorites" : "Add to Favorites"
-            let favItem = NSMenuItem(title: favTitle, action: #selector(ctxToggleFavorite(_:)), keyEquivalent: "")
-            favItem.target = self
-            favItem.tag = row
-            menu.addItem(favItem)
+        let favTitle = entry.isFavorite ? "Remove from Favorites" : "Add to Favorites"
+        let favItem = NSMenuItem(title: favTitle, action: #selector(ctxToggleFavorite(_:)), keyEquivalent: "")
+        favItem.target = self
+        favItem.tag = row
+        menu.addItem(favItem)
+        if activeCategory == .favorites {
+            for (delta, title) in [(-1, "Move Up"), (1, "Move Down")] where displayedEntries.indices.contains(row + delta) {
+                let item = menu.addItem(withTitle: title, action: #selector(ctxMoveFavorite(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = row
+                item.representedObject = delta
+            }
         }
+
 
         menu.addItem(.separator())
 
@@ -826,7 +1108,15 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
 
     @objc private func ctxToggleFavorite(_ sender: NSMenuItem) {
         guard sender.tag >= 0, sender.tag < displayedEntries.count else { return }
-        toggleFavorite(forPath: displayedEntries[sender.tag].path)
+        let entry = displayedEntries[sender.tag]
+        toggleFavorite(forPath: entry.path, isWorkspace: entry.isWorkspaceFolder)
+    }
+
+    @objc private func ctxMoveFavorite(_ sender: NSMenuItem) {
+        let row = sender.tag
+        guard let delta = sender.representedObject as? Int, displayedEntries.indices.contains(row),
+              displayedEntries.indices.contains(row + delta) else { return }
+        moveFavorite(path: displayedEntries[row].path, relativeTo: displayedEntries[row + delta].path, after: delta > 0)
     }
 
     @objc private func ctxRevealInFinder(_ sender: NSMenuItem) {
@@ -864,6 +1154,10 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
     public func controlTextDidChange(_ obj: Notification) {
         filterText = filterField.stringValue
         refreshContent()
+    }
+
+    @objc private func documentViewportResized(_ notification: Notification) {
+        documentTableView.sizeLastColumnToFit()
     }
 
     @objc private func scrollBoundsChanged(_ notification: Notification) {

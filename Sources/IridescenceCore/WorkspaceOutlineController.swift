@@ -3,7 +3,7 @@ import Foundation
 @preconcurrency import Dispatch
 
 /// Keep the decorative subviews inside the button's single hit target.
-private final class WorkspaceHeaderButton: NSButton {
+private final class WorkspaceHeaderButton: ReaderChromeButton {
     override func hitTest(_ point: NSPoint) -> NSView? {
         super.hitTest(point) == nil ? nil : self
     }
@@ -16,6 +16,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
     public let containerView: NSVisualEffectView
     public let headerLabel: NSTextField
     public var onChooseWorkspace: (() -> Void)?
+    var onToggleWorkspaceFavorite: ((String) -> Void)?
     public let emptyStateView: EmptyStateView
 
     public private(set) var rootNode: WorkspaceNode?
@@ -134,9 +135,10 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
             header.addSubview(view)
         }
 
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
+        let headerRow = NSView()
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        headerRow.addSubview(header)
+        let separator = ReaderHairline(vertical: false)
         emptyStateView.isHidden = true
 
         containerView.material = .sidebar
@@ -148,18 +150,22 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         browser.translatesAutoresizingMaskIntoConstraints = false
         ReaderAppearance.applyPanelBackground(to: browser, color: ReaderAppearance.panel)
         containerView.addSubview(browser)
-        [header, separator, scrollView, emptyStateView].forEach { browser.addSubview($0) }
+        [headerRow, separator, scrollView, emptyStateView].forEach { browser.addSubview($0) }
 
         NSLayoutConstraint.activate([
-            browser.topAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.topAnchor),
+            browser.topAnchor.constraint(equalTo: containerView.topAnchor),
             browser.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
             browser.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
             browser.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
 
-            header.topAnchor.constraint(equalTo: browser.topAnchor),
-            header.leadingAnchor.constraint(equalTo: browser.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: browser.trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: 36),
+            headerRow.topAnchor.constraint(equalTo: browser.topAnchor),
+            headerRow.leadingAnchor.constraint(equalTo: browser.leadingAnchor),
+            headerRow.trailingAnchor.constraint(equalTo: browser.trailingAnchor),
+            headerRow.heightAnchor.constraint(equalToConstant: ReaderAppearance.paneHeaderHeight),
+            header.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
+            header.leadingAnchor.constraint(equalTo: headerRow.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: headerRow.trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: ReaderAppearance.paneControlHeight),
 
             workspaceIcon.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
             workspaceIcon.centerYAnchor.constraint(equalTo: header.centerYAnchor),
@@ -173,9 +179,9 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
             chooser.heightAnchor.constraint(equalToConstant: 18),
             chooser.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -12),
 
-            separator.topAnchor.constraint(equalTo: header.bottomAnchor),
-            separator.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            separator.bottomAnchor.constraint(equalTo: headerRow.bottomAnchor),
+            separator.leadingAnchor.constraint(equalTo: headerRow.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: headerRow.trailingAnchor),
             separator.heightAnchor.constraint(equalToConstant: 1),
 
             scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 4),
@@ -212,6 +218,13 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
             item.state = isCurrent ? .on : .off
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
+        if let currentPath, onToggleWorkspaceFavorite != nil {
+            let isPinned = HomeFavorite.load().contains { $0.isWorkspace && $0.key == currentKey }
+            let title = isPinned ? "Remove Workspace from Favorites" : "Add Workspace to Favorites"
+            let item = menu.addItem(withTitle: title, action: #selector(toggleWorkspaceFavorite(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = currentPath
+        }
         menu.addItem(withTitle: "Open Workspace…", action: #selector(chooseWorkspace(_:)), keyEquivalent: "").target = self
         return menu
     }
@@ -225,6 +238,11 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
             return
         }
         onOpenFolderAsWorkspace?(URL(fileURLWithPath: path, isDirectory: true))
+    }
+
+    @objc private func toggleWorkspaceFavorite(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        onToggleWorkspaceFavorite?(path)
     }
 
     @objc private func chooseWorkspace(_ sender: Any?) {
