@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.3.1] - 2026-12-13
+
+- Fixed alignment of the workspace header, document tabs, and inspector controls on macOS 26.
+
 ## [2.3.0] - 2026-12-13
 
 - Added reorderable favourites for PDFs and workspaces, with a pinned grid on the Library home.
