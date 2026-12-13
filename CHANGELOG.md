@@ -3,6 +3,7 @@
 ## [2.3.1] - 2026-12-13
 
 - Fixed alignment of the workspace header, document tabs, and inspector controls on macOS 26.
+- Centred page thumbnails even when the system normally reserves space for scrollbars.
 
 ## [2.3.0] - 2026-12-13
 

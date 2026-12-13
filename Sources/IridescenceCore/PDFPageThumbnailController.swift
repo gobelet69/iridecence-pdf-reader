@@ -171,6 +171,8 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
         tableView.addTrackingArea(trackingArea)
 
         scrollView.hasVerticalScroller = true
+        // An outside scroller would move the thumbnail column off the pane centre.
+        scrollView.scrollerStyle = .overlay
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         scrollView.documentView = tableView
