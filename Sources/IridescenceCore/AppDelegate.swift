@@ -358,8 +358,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         workspaceController.onChooseWorkspace = { [weak self] in self?.openFolder(nil) }
         let leftVC = NSViewController()
         leftVC.view = workspaceController.containerView
-        explorerSplitItem = NSSplitViewItem(sidebarWithViewController: leftVC)
+        // The reader owns the rail and pane headers. Specialized sidebars can
+        // inset their content independently on macOS, offsetting those headers.
+        explorerSplitItem = NSSplitViewItem(viewController: leftVC)
         explorerSplitItem.canCollapse = true
+        explorerSplitItem.canCollapseFromWindowResize = true
+        explorerSplitItem.isSpringLoaded = true
         explorerSplitItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
         explorerSplitItem.minimumThickness = UIConstants.sidebarWidthMin
         explorerSplitItem.maximumThickness = UIConstants.sidebarWidthMax
@@ -529,7 +533,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         let rightVC = NSViewController()
         rightVC.view = rightEffect
-        inspectorSplitItem = NSSplitViewItem(inspectorWithViewController: rightVC)
+        inspectorSplitItem = NSSplitViewItem(viewController: rightVC)
         inspectorSplitItem.canCollapse = true
         inspectorSplitItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
         inspectorSplitItem.minimumThickness = UIConstants.sidebarWidthMin
