@@ -5,6 +5,7 @@ public enum SettingsKeys {
     public static let restoreSession = "PrefRestoreSession"
     public static let rememberRecents = "PrefRememberRecents"
     public static let reopenClosedTabs = "PrefReopenClosedTabs"
+    public static let documentTabsEnabled = "PrefDocumentTabsEnabled"
     public static let openInNewTab = "PrefOpenInNewTab"
 
     public static let defaultDisplayMode = "PrefDefaultDisplayMode" // 0=Single, 1=Continuous, 2=TwoUp
@@ -48,6 +49,7 @@ public final class SettingsManager: @unchecked Sendable {
             SettingsKeys.restoreSession: true,
             SettingsKeys.rememberRecents: true,
             SettingsKeys.reopenClosedTabs: true,
+            SettingsKeys.documentTabsEnabled: true,
             SettingsKeys.openInNewTab: true,
             SettingsKeys.defaultDisplayMode: 1,
             SettingsKeys.defaultZoomMode: 0,
@@ -125,6 +127,11 @@ public final class SettingsManager: @unchecked Sendable {
         set { set(newValue, forKey: SettingsKeys.reopenClosedTabs) }
     }
 
+    public var documentTabsEnabled: Bool {
+        get { bool(forKey: SettingsKeys.documentTabsEnabled) }
+        set { set(newValue, forKey: SettingsKeys.documentTabsEnabled) }
+    }
+
     public var openInNewTab: Bool {
         get { bool(forKey: SettingsKeys.openInNewTab, default: true) }
         set { set(newValue, forKey: SettingsKeys.openInNewTab) }
@@ -184,6 +191,7 @@ public final class SettingsManager: @unchecked Sendable {
         defaults.set(true, forKey: SettingsKeys.restoreSession)
         defaults.set(true, forKey: SettingsKeys.rememberRecents)
         defaults.set(true, forKey: SettingsKeys.reopenClosedTabs)
+        defaults.set(true, forKey: SettingsKeys.documentTabsEnabled)
         defaults.set(true, forKey: SettingsKeys.openInNewTab)
         defaults.set(1, forKey: SettingsKeys.defaultDisplayMode)
         defaults.set(0, forKey: SettingsKeys.defaultZoomMode)

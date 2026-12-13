@@ -221,6 +221,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var railZoom: ReaderRailControl?
     private weak var railExplorer: ReaderRailControl?
     private weak var railInspector: ReaderRailControl?
+    private weak var railTabs: ReaderRailControl?
     private weak var railPreviousPage: ReaderRailControl?
     private weak var railNextPage: ReaderRailControl?
     // The unified titlebar places the native window controls 26 pt from the top.
@@ -636,10 +637,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         pdfSearchController.onOpenSearchResult = { [weak self] path, page in
             guard let self else { return }
             let query = self.pdfSearchController.searchField.stringValue
-            self.openFile(at: URL(fileURLWithPath: path), fromWorkspaceSidebar: true)
-            if self.tabManager.activeTab?.path == path, let target = self.pdfView.document?.page(at: page) {
-                self.pdfView.go(to: target)
-            }
+            self.openFile(at: URL(fileURLWithPath: path), fromWorkspaceSidebar: true, pageIndex: page)
             self.pdfSearchController.performSearch(query)
             _ = self.pdfSearchController.highlightMatch(query, onPage: page)
         }
@@ -847,6 +845,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let inspector = icon("sidebar.right", "inspector", "PDF Inspector", #selector(toggleRightSidebar(_:)), round: true)
         inspector.setAccessibilityRole(.checkBox)
         railInspector = inspector
+        let tabs = icon(nil, "tabs", "Document Tabs", #selector(toggleDocumentTabs(_:)), round: true)
+        tabs.setAccessibilityRole(.checkBox)
+        railTabs = tabs
+        updateDocumentTabsButton()
 
         let markup = icon("pencil", "markup", "Markup", #selector(showRailMarkup(_:)), width: 46)
         markup.secondarySymbol = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
@@ -885,7 +887,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         let right = NSStackView(views: [group([previous, divider(), next]),
                                         group([minus, divider(), zoom, divider(), plus]),
-                                        group([markup]), inspector])
+                                        group([markup]), tabs, inspector])
         right.orientation = .horizontal
         right.alignment = .centerY
         right.spacing = 9
@@ -959,6 +961,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         railInspector?.toolTip = inspectorOpen ? "Hide PDF Inspector (⌥⌘B)" : "Show PDF Inspector (⌥⌘B)"
     }
 
+    private func updateDocumentTabsButton() {
+        let enabled = SettingsManager.shared.documentTabsEnabled
+        let symbol = enabled ? "rectangle.on.rectangle" : "rectangle"
+        railTabs?.symbol = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+        railTabs?.setAccessibilityValue(NSNumber(value: enabled))
+        railTabs?.toolTip = enabled ? "Turn Off Document Tabs" : "Turn On Document Tabs"
+    }
+
     @objc private func previousRailPage(_ sender: Any?) { pdfView.goToPreviousPage(sender) }
     @objc private func nextRailPage(_ sender: Any?) { pdfView.goToNextPage(sender) }
 
@@ -990,11 +1001,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                     alert.addButton(withTitle: "Cancel")
                     guard alert.runModal() == .alertFirstButtonReturn else { continue }
                 }
-                openFile(at: request.fileURL)
-                guard let active = tabManager.activeTab,
-                      UIConstants.canonicalPath(active.path) == UIConstants.canonicalPath(request.fileURL.path),
-                      let page = pdfView.document?.page(at: request.pageIndex) else { continue }
-                pdfView.go(to: page)
+                openFile(at: request.fileURL, pageIndex: request.pageIndex)
                 continue
             }
             var isDir: ObjCBool = false
@@ -1006,7 +1013,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
 
-    public func openFile(at url: URL, fromWorkspaceSidebar: Bool = false) {
+    public func openFile(at url: URL, fromWorkspaceSidebar: Bool = false, pageIndex: Int? = nil) {
         let logicalURL = ICloudCoordinator.logicalURL(for: url)
         let resolvedURL: URL
         if FileManager.default.fileExists(atPath: url.path) {
@@ -1043,6 +1050,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 transitionToReaderLayout(mode: tabManager.tabs[existingTabIdx].mode)
             }
             switchToTab(at: existingTabIdx)
+            if let pageIndex, let page = pdfView.document?.page(at: pageIndex) { pdfView.go(to: page) }
             if SettingsManager.shared.autoRevealSidebar {
                 workspaceController.revealFile(atPath: path)
             }
@@ -1053,6 +1061,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         guard let doc = PDFDocument(url: resolvedURL) else {
             UtilityWindows.shared.showError(title: "Cannot Open PDF", message: "“\(resolvedURL.lastPathComponent)” is not a valid or readable PDF document.")
             return
+        }
+
+        var replacedWorkspaceRoot: String?
+        if !SettingsManager.shared.documentTabsEnabled, let active = tabManager.activeTab {
+            if waitForPDFSaves(in: [active], then: { [weak self, weak active] in
+                guard let self, let active, self.tabManager.activeTab === active, !active.isEdited else { return }
+                self.openFile(at: url, fromWorkspaceSidebar: fromWorkspaceSidebar, pageIndex: pageIndex)
+            }) { return }
+            guard confirmDiscardEdits(in: [active]), tabManager.activeTab === active else { return }
+            if pdfView.document === active.document { saveCurrentTabViewportState(into: active) }
+            replacedWorkspaceRoot = active.workspaceRoot
+            tabManager.removeTab(at: tabManager.activeIndex, recordClosed: SettingsManager.shared.reopenClosedTabs)
         }
 
         recordRecentFile(path)
@@ -1091,11 +1111,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         transitionToReaderLayout(mode: targetMode)
         applyActiveTabToReader(restoreSavedPosition: SettingsManager.shared.restoreReadingPos)
+        if let pageIndex, let page = doc.page(at: pageIndex) { pdfView.go(to: page) }
 
         if targetMode == .workspace && SettingsManager.shared.autoRevealSidebar {
             workspaceController.revealFile(atPath: path)
         }
         saveWorkspaceSession(root: wsRoot)
+        if let replacedWorkspaceRoot, replacedWorkspaceRoot != wsRoot {
+            saveWorkspaceSession(root: replacedWorkspaceRoot)
+        }
     }
 
     public func openFolder(at url: URL) {
@@ -1115,7 +1139,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         setSidebar(explorerSplitItem, collapsed: false)
 
         let session = SettingsManager.shared.workspaceSession(root: url.path)
-        let paths = SettingsManager.shared.restoreWorkspaceTabs ? session.paths : []
+        let restoreTabs = SettingsManager.shared.documentTabsEnabled && SettingsManager.shared.restoreWorkspaceTabs
+        let paths = restoreTabs ? session.paths : []
         if SettingsManager.shared.restoreWorkspaceDocument {
             for path in paths {
                 guard tabManager.indexOfPath(path) == nil,
@@ -1244,6 +1269,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     // MARK: - Multi-Document Tab Operations
 
+    @objc public func toggleDocumentTabs(_ sender: Any?) {
+        setDocumentTabsEnabled(!SettingsManager.shared.documentTabsEnabled)
+    }
+
+    private func setDocumentTabsEnabled(_ enabled: Bool) {
+        guard enabled != SettingsManager.shared.documentTabsEnabled else { return }
+        let active = tabManager.activeTab
+        let closing = enabled ? [] : tabManager.tabs.filter { $0 !== active }
+        if waitForPDFSaves(in: closing, then: { [weak self] in
+            self?.setDocumentTabsEnabled(enabled)
+        }) { return }
+        guard confirmDiscardEdits(in: closing) else { return }
+        SettingsManager.shared.documentTabsEnabled = enabled
+        updateDocumentTabsButton()
+        if closing.isEmpty {
+            updateTabBarVisibility()
+        } else {
+            removeTabs(closing, keeping: active)
+        }
+    }
+
     public func switchToTab(at index: Int) {
         guard index >= 0, index < tabManager.tabCount else { return }
         if let current = tabManager.activeTab, contentMode != .home, pdfView.document === current.document {
@@ -1294,7 +1340,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             self?.closeTabs(closing, keeping: kept)
         }) { return }
         guard confirmDiscardEdits(in: closing) else { return }
+        removeTabs(closing, keeping: kept)
+    }
 
+    private func removeTabs(_ closing: [TabSession], keeping kept: TabSession?) {
+        let ids = Set(closing.map(ObjectIdentifier.init))
         let active = tabManager.activeTab
         if let active, contentMode != .home, pdfView.document === active.document {
             saveCurrentTabViewportState(into: active)
@@ -1319,6 +1369,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             window.isDocumentEdited = false
             updateTabBarVisibility()
             showHomeScreen(nil)
+        } else if let active, tabManager.activeTab === active, contentMode == active.mode,
+                  pdfView.document === active.document {
+            updateTabBarVisibility()
         } else {
             displayActiveTab()
         }
@@ -1338,13 +1391,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc public func reopenClosedTab(_ sender: Any?) {
-        guard SettingsManager.shared.reopenClosedTabs,
+        guard SettingsManager.shared.documentTabsEnabled, SettingsManager.shared.reopenClosedTabs,
               let closed = tabManager.popLastClosedTab() else { return }
         let url = URL(fileURLWithPath: closed.path)
-        openFile(at: url, fromWorkspaceSidebar: closed.mode == .workspace)
-        if let doc = pdfView.document, let page = doc.page(at: closed.pageIndex) {
-            pdfView.go(to: page)
-        }
+        openFile(at: url, fromWorkspaceSidebar: closed.mode == .workspace, pageIndex: closed.pageIndex)
     }
 
     private func saveCurrentTabViewportState(into session: TabSession) {
@@ -1391,7 +1441,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func updateTabBarVisibility() {
         tabBarView.rebuild(from: tabManager)
-        let shouldShow = contentMode == .workspace || tabManager.tabCount >= 1
+        let shouldShow = SettingsManager.shared.documentTabsEnabled && (contentMode == .workspace || tabManager.tabCount >= 1)
         tabBarView.isHidden = !shouldShow
         tabBarHeightConstraint.constant = shouldShow ? TabBarView.barHeight : 0.0
     }
@@ -1634,6 +1684,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func applyRuntimeSettings() {
         SettingsManager.shared.applySavedAppearance()
+        updateDocumentTabsButton()
+        updateTabBarVisibility()
         if contentMode == .workspace {
             workspaceController.reloadCurrentWorkspace()
         }
@@ -1678,12 +1730,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let split = splitViewController.splitView as? ReaderSplitView
         let isExplorer = item === explorerSplitItem
         let index = isExplorer ? 0 : 1
-        if collapsed { split?.setSidebarWidthConstraint(index, visible: false) }
-        item.isCollapsed = collapsed
         if !collapsed {
             split?.setInitialSidebarWidth(index, pane: item.viewController.view, width: initialSidebarWidth(for: item))
-            split?.setSidebarWidthConstraint(index, visible: true)
         }
+        split?.setSidebarWidthConstraint(index, visible: !collapsed)
+        item.isCollapsed = collapsed
         updateReaderPanelButtons()
         if window.frame != frame {
             window.setFrame(frame, display: false)
@@ -1730,10 +1781,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             openFile(at: URL(fileURLWithPath: path))
 
         case .openFileAtPage(let path, let pageIdx):
-            openFile(at: URL(fileURLWithPath: path))
-            if let doc = pdfView.document, let page = doc.page(at: pageIdx) {
-                pdfView.go(to: page)
-            }
+            openFile(at: URL(fileURLWithPath: path), pageIndex: pageIdx)
 
         case .goToPage(let pageNum):
             guard let doc = pdfView.document else { return }
@@ -1790,7 +1838,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
+        panel.allowsMultipleSelection = SettingsManager.shared.documentTabsEnabled
         panel.allowedContentTypes = [.pdf]
         if panel.runModal() == .OK {
             handleOpenURLs(panel.urls)

@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import XCTest
 @testable import IridescenceCore
 
@@ -150,11 +151,11 @@ final class HomeScreenLayoutTests: XCTestCase {
         let rail = app.readerRail
         window.contentView?.layoutSubtreeIfNeeded()
         XCTAssertEqual(rail.bounds.height, 52, accuracy: 0.5)
-        let names = ["explorer", "home", "previous", "next", "minus", "zoom", "plus", "markup", "inspector"]
+        let names = ["explorer", "home", "previous", "next", "minus", "zoom", "plus", "markup", "tabs", "inspector"]
         let buttons = try names.map { try XCTUnwrap(findControl("reader.rail.\($0)", in: rail)) }
         let explorer = try XCTUnwrap(buttons[0] as? ReaderRailControl)
         let homeButton = buttons[1]
-        let inspector = try XCTUnwrap(buttons[8] as? ReaderRailControl)
+        let inspector = try XCTUnwrap(buttons[9] as? ReaderRailControl)
         try assertWindowControls(in: window, rail: rail)
         let titleBlock = try XCTUnwrap(findControl("reader.rail.title", in: rail)?.superview)
         assertCentered(titleBlock, on: rail)
@@ -190,7 +191,7 @@ final class HomeScreenLayoutTests: XCTestCase {
             XCTAssertEqual(positions.map(\.minX), positions.map(\.minX).sorted())
             XCTAssertTrue(positions.allSatisfy { rail.bounds.insetBy(dx: -1, dy: -1).contains($0) })
             XCTAssertEqual(positions[0].width, 38, accuracy: 0.5)
-            for index in [0, 8] {
+            for index in [0, 8, 9] {
                 XCTAssertEqual(positions[index].width, positions[index].height, accuracy: 0.01)
             }
             let tabBottom = rail.convert(app.tabBarView.bounds, from: app.tabBarView).minY
@@ -204,11 +205,12 @@ final class HomeScreenLayoutTests: XCTestCase {
                 let header = try XCTUnwrap(header)
                 XCTAssertEqual(rail.convert(header.bounds, from: header).minY, tabBottom, accuracy: 0.01)
             }
-            XCTAssertEqual(positions.map(\.width), [38, 36, 36, 36, 36, 45, 36, 46, 38])
+            XCTAssertEqual(positions.map(\.width), [38, 36, 36, 36, 36, 45, 36, 46, 38, 38])
             XCTAssertEqual(positions[1].minX - positions[0].maxX, 7, accuracy: 0.5)
             let markupFrame = try XCTUnwrap(buttons[7].superview.map { rail.convert($0.bounds, from: $0) })
             XCTAssertEqual(positions[8].minX - markupFrame.maxX, 9, accuracy: 0.5)
-            XCTAssertEqual(rail.bounds.maxX - positions[8].maxX, 12, accuracy: 0.5)
+            XCTAssertEqual(positions[9].minX - positions[8].maxX, 9, accuracy: 0.5)
+            XCTAssertEqual(rail.bounds.maxX - positions[9].maxX, 12, accuracy: 0.5)
             XCTAssertEqual(positions[0].midY, positions[8].midY, accuracy: 0.5)
         }
         for button in buttons where button.isEnabled {
@@ -317,6 +319,90 @@ final class HomeScreenLayoutTests: XCTestCase {
             XCTAssertEqual(rail.convert(header.bounds, from: header).minY, tabBaseline, accuracy: 0.01)
         }
         try capture(window, named: "workspace")
+    }
+
+    func testSingleDocumentModeReleasesTabsAndRestoresOnlyTheActivePDF() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let defaults = UserDefaults.standard
+        let keys = [SettingsKeys.documentTabsEnabled, SettingsKeys.openInNewTab,
+                    SettingsKeys.restoreWorkspaceDocument, SettingsKeys.restoreWorkspaceTabs,
+                    SettingsKeys.workspaceSessions, SettingsKeys.deepWorkspaceSearch,
+                    SettingsKeys.recentFiles, SettingsKeys.recentItems, SettingsKeys.recentWorkspaces]
+        let previous = keys.map { ($0, defaults.object(forKey: $0)) }
+        defer {
+            for (key, value) in previous { defaults.set(value, forKey: key) }
+        }
+        let settings = SettingsManager.shared
+        settings.documentTabsEnabled = true
+        settings.openInNewTab = true
+        settings.restoreWorkspaceDocument = true
+        settings.restoreWorkspaceTabs = true
+        settings.deepWorkspaceSearch = false
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = ["First", "Second", "Third"].map { root.appendingPathComponent($0 + ".pdf") }
+        for file in files {
+            VisualQAHarness.ensureRichTestPDF(at: file.path, title: file.lastPathComponent, forceSynthetic: true)
+        }
+
+        let app = AppDelegate()
+        app.buildMainWindowAndViews()
+        app.window.orderOut(nil)
+        defer { app.window.close() }
+        app.openFolder(at: root)
+        app.openFile(at: files[0], fromWorkspaceSidebar: true)
+        app.openFile(at: files[1], fromWorkspaceSidebar: true, pageIndex: 1)
+        XCTAssertEqual(app.tabManager.tabCount, 2)
+        weak var closedTab = app.tabManager.tabs.first
+        let current = try XCTUnwrap(app.pdfView.document)
+        XCTAssertEqual(current.pageCount, 3)
+        let page = app.pdfView.currentPage
+        let zoom = app.pdfView.scaleFactor
+
+        let toggle = try XCTUnwrap(findControl("reader.rail.tabs", in: app.readerRail))
+        toggle.performClick(nil)
+        XCTAssertFalse(settings.documentTabsEnabled)
+        XCTAssertFalse(SettingsManager(defaults: defaults).documentTabsEnabled)
+        XCTAssertEqual((toggle.accessibilityValue() as? NSNumber)?.boolValue, false)
+        XCTAssertTrue(app.tabBarView.isHidden)
+        XCTAssertEqual(app.tabManager.tabCount, 1)
+        XCTAssertNil(closedTab)
+        XCTAssertTrue(app.pdfView.document === current)
+        XCTAssertTrue(app.pdfView.currentPage === page)
+        XCTAssertEqual(app.pdfView.scaleFactor, zoom)
+
+        let editedPage = try XCTUnwrap(current.page(at: 0))
+        let note = PDFAnnotation(bounds: NSRect(x: 100, y: 120, width: 20, height: 20), forType: .text, withProperties: nil)
+        note.contents = "Save before switching"
+        editedPage.addAnnotation(note)
+        app.markDocumentEdited(true)
+        app.openFile(at: files[2], fromWorkspaceSidebar: true, pageIndex: 2)
+        XCTAssertTrue(app.pdfView.document === current)
+        for _ in 0..<100 where app.tabManager.activeTab?.path != files[2].path {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let saved = try XCTUnwrap(PDFDocument(url: files[1]))
+        XCTAssertTrue(saved.page(at: 0)?.annotations.contains { $0.contents == note.contents } == true)
+        XCTAssertEqual(app.tabManager.tabs.map(\.path), [files[2].path])
+        let third = try XCTUnwrap(app.pdfView.document)
+        XCTAssertEqual(app.pdfView.currentPage.map { third.index(for: $0) }, 2)
+        app.reopenClosedTab(nil)
+        XCTAssertEqual(app.tabManager.tabs.map(\.path), [files[2].path])
+
+        // Use a saved session from an earlier multi-tab run.
+        app.closeAllTabs()
+        settings.saveWorkspaceSession(root: root.path, paths: files.map(\.path), active: files[1].path)
+        app.openFolder(at: root)
+        XCTAssertEqual(app.tabManager.tabs.map(\.path), [files[1].path])
+        XCTAssertTrue(app.tabBarView.isHidden)
+
+        toggle.performClick(nil)
+        XCTAssertTrue(settings.documentTabsEnabled)
+        XCTAssertFalse(app.tabBarView.isHidden)
+        app.openFile(at: files[2], fromWorkspaceSidebar: true)
+        XCTAssertEqual(app.tabManager.tabs.map(\.path), [files[1].path, files[2].path])
     }
 
     func testSettingsTabsAndWorkspaceCheckbox() throws {

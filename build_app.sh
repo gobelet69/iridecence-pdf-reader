@@ -81,9 +81,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'PLIST'
     <key>NSAccentColorName</key>
     <string>ReaderAccent</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.3.1</string>
+    <string>2.4.0</string>
     <key>CFBundleVersion</key>
-    <string>231</string>
+    <string>240</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
@@ -130,4 +130,4 @@ fi
 echo "Ad-hoc signing $APP_BUNDLE..."
 codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
 
-echo "Done! Built 100% Native Swift '$APP_BUNDLE' (v2.3.1)."
+echo "Done! Built 100% Native Swift '$APP_BUNDLE' (v2.4.0)."

@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.4.0] - 2026-12-13
+
+- Added a persistent toolbar switch for single-document mode. Reader keeps the current PDF and closes the other tabs when tabs are disabled.
+- Replacing the document waits for pending PDF writes, and workspace restoration opens only its active PDF in this mode.
+
 ## [2.3.1] - 2026-12-13
 
 - Fixed alignment of the workspace header, document tabs, and inspector controls on macOS 26.
