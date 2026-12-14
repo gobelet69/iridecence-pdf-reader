@@ -1,0 +1,23 @@
+{
+  "timestamp_utc": "2026-12-14T23:22:31.780322+00:00",
+  "baseline_commit_sha": "ef4c5da36bfac7cee4467447214e129e20a7eb70",
+  "branch": "experimental/extreme-performance",
+  "uname": "Darwin macbook-4.local 27.0.0 Darwin Kernel Version 27.0.0: Tue Aug 11 21:02:16 PDT 2026; root:xnu-13432.1.9~1/RELEASE_ARM64_T8112 arm64",
+  "macos_product_version": "27.0",
+  "macos_build_version": "26A428",
+  "cpu_brand": "Apple M2",
+  "ncpu": 8,
+  "perf_cores": 4,
+  "eff_cores": 4,
+  "memsize_bytes": 8589934592,
+  "l1i_cache_bytes": 131072,
+  "l1d_cache_bytes": 65536,
+  "l2_cache_bytes": 4194304,
+  "pagesize_bytes": 16384,
+  "swift_version": "swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)",
+  "clang_version": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "xcode_version": "Xcode 27.2 Build version 27B52",
+  "thermal": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+  "power": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=24051811)\t56%; charging; 1:05 remaining present: true",
+  "memory_pressure": "The system has 8589934592 (524288 pages with a page size of 16384).\n\nStats: \nPages free: 4128 \nPages purgeable: 4 \nPages purged: 396941246 \n\nSwap I/O:\nSwapins: 27445636 \nSwapouts: 30774783 \n\nPage Q counts:\nPages active: 67894 \nPages inactive: 60789 \nPages speculative: 6275"
+}
