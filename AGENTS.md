@@ -19,8 +19,8 @@ Iridescence PDF Reader is a high-performance, native macOS PDF reader and worksp
 ## 2. Fundamental Safety & Boundary Invariants
 
 ### 2.1 The MASTER Directory is Read-Only
-- **STRICT PROHIBITION**: Never touch, modify, write to, or delete files in `/Users/theodeville/Documents/MASTER` under any circumstances.
-- This invariant is enforced in code ([`AnnotationsManager.swift`](file:///Users/theodeville/Documents/Iridescence/iridecence-pdf-reader/Sources/IridescenceCore/AnnotationsManager.swift) and [`AppDelegate.swift`](file:///Users/theodeville/Documents/Iridescence/iridecence-pdf-reader/Sources/IridescenceCore/AppDelegate.swift)) and must be honored by every agent.
+- **STRICT PROHIBITION**: Never touch, modify, write to, or delete files in `~/Documents/MASTER` under any circumstances.
+- This invariant is enforced in code ([`AnnotationsManager.swift`](Sources/IridescenceCore/AnnotationsManager.swift) and [`AppDelegate.swift`](Sources/IridescenceCore/AppDelegate.swift)) and must be honored by every agent.
 
 ### 2.2 Preservation of Existing Capabilities
 Do not regress, rewrite from scratch, or drop existing features. Always preserve:
