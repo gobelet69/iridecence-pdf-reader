@@ -44,6 +44,7 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     public var indexingProvider: (() -> Bool)?
     public var onOpenSearchResult: ((String, Int) -> Void)?
     private var searchGeneration = UUID()
+    private var workspaceSearchTask: Task<Void, Never>?
     public let statusLabel: NSTextField
     public let outlineView: NSOutlineView
     public let scrollView: NSScrollView
@@ -163,6 +164,8 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
 
     public func cancelAndReset() {
         searchGeneration = UUID()
+        workspaceSearchTask?.cancel()
+        workspaceSearchTask = nil
         if let doc = activeSearchDocument, doc.isFinding {
             doc.cancelFindString()
         }
@@ -223,6 +226,8 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     private func executeSearch(_ rawQuery: String) {
         let generation = UUID()
         searchGeneration = generation
+        workspaceSearchTask?.cancel()
+        workspaceSearchTask = nil
         if let prevDoc = activeSearchDocument, prevDoc.isFinding {
             prevDoc.cancelFindString()
         }
@@ -250,8 +255,9 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
             statusLabel.stringValue = "Searching indexed PDFs…"
             statusLabel.isHidden = false
             let limit = Self.maxResultsCap
-            Task.detached(priority: .userInitiated) { [weak self] in
+            workspaceSearchTask = Task.detached(priority: .userInitiated) { [weak self] in
                 let matches = WorkspaceIndex.shared.search(trimmed, maxResults: limit, within: root)
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, self.searchGeneration == generation else { return }
                     self.results = matches.map(PDFSearchResultItem.init(match:))

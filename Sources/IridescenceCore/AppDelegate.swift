@@ -201,7 +201,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var paletteWorkspaceFiles: [String] = []
     private var paletteWorkspaceScanID = UUID()
     private var paletteWorkspaceRoot: String?
+    private var indexedWorkspaceRoot: String?
     private var indexingWorkspaceRoot: String?
+    private var workspaceIndexTask: Task<Void, Never>?
     private var indexingGeneration = UUID()
     public private(set) var pdfOutlineController: PDFOutlineController!
     public private(set) var pdfSearchController: PDFSearchController!
@@ -258,7 +260,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         AppLogger.shared.log(.ui, "Iridescence PDF Reader (Native Swift) launching")
         SettingsManager.shared.registerDefaults()
         SettingsManager.shared.applySavedAppearance()
-        WorkspaceIndex.shared.loadFromDisk()
 
         buildMainMenu()
         buildMainWindowAndViews()
@@ -323,9 +324,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
+            if contentMode == .workspace { updateWorkspaceIndex(rootPath: workspaceController.rootNode?.path) }
             window?.makeKeyAndOrderFront(nil)
         }
         return true
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        updateWorkspaceIndex(rootPath: nil)
+        pdfSearchController.cancelAndReset()
     }
 
     public func applicationDidBecomeActive(_ notification: Notification) {
@@ -631,8 +639,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 ? (self.tabManager.activeTab?.path as NSString?)?.deletingLastPathComponent ?? root : root
         }
         pdfSearchController.indexingProvider = { [weak self] in
-            guard let self else { return false }
-            return self.indexingWorkspaceRoot == self.workspaceController.rootNode?.path
+            guard let self, let indexing = self.indexingWorkspaceRoot else { return false }
+            return indexing == self.workspaceController.rootNode?.path
         }
         pdfSearchController.onOpenSearchResult = { [weak self] path, page in
             guard let self else { return }
@@ -702,8 +710,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             self?.applyRuntimeSettings()
         }
         SettingsWindowController.shared.onIndexingChanged = { [weak self] in
-            guard let self, self.contentMode == .workspace, let root = self.workspaceController.rootNode?.path else { return }
-            self.beginIndexingWorkspace(rootPath: root)
+            guard let self else { return }
+            let root = self.contentMode == .workspace ? self.workspaceController.rootNode?.path : nil
+            self.updateWorkspaceIndex(rootPath: root, reload: true)
         }
 
     }
@@ -1133,7 +1142,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         recordRecentWorkspace(url.path)
         workspaceController.loadWorkspace(rootURL: url)
         refreshPaletteWorkspaceFiles(root: url.path)
-        beginIndexingWorkspace(rootPath: url.path)
 
         transitionToReaderLayout(mode: .workspace)
         setSidebar(explorerSplitItem, collapsed: false)
@@ -1169,25 +1177,39 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         updateWindowTitleAndToolbar()
     }
 
-    private func beginIndexingWorkspace(rootPath: String) {
-        let generation = UUID()
+    private func updateWorkspaceIndex(rootPath: String?, reload: Bool = false) {
+        let root = SettingsManager.shared.deepWorkspaceSearch ? rootPath : nil
+        guard reload || indexedWorkspaceRoot != root else { return }
+
+        let previous = workspaceIndexTask
+        previous?.cancel()
+        let generation = WorkspaceIndex.shared.beginWorkspace()
         indexingGeneration = generation
-        if SettingsManager.shared.deepWorkspaceSearch {
-            indexingWorkspaceRoot = rootPath
-            Task.detached(priority: .utility) { [weak self] in
-                WorkspaceIndex.shared.indexWorkspaceDirectory(rootPath)
-                await MainActor.run {
-                    guard let self, self.indexingGeneration == generation, self.indexingWorkspaceRoot == rootPath else { return }
-                    self.indexingWorkspaceRoot = nil
-                    if self.workspaceController.rootNode?.path == rootPath,
-                       self.pdfSearchController.searchScope > 0,
-                       !self.pdfSearchController.searchField.stringValue.isEmpty {
-                        self.pdfSearchController.performSearch(self.pdfSearchController.searchField.stringValue)
-                    }
+        indexedWorkspaceRoot = root
+        indexingWorkspaceRoot = root
+
+        if commandPaletteController.panel.isVisible, commandPaletteController.searchField.stringValue.hasPrefix("//") {
+            commandPaletteController.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        }
+        guard let root else { return }
+        workspaceIndexTask = Task.detached(priority: .utility) { [weak self] in
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            WorkspaceIndex.shared.indexWorkspaceDirectory(root, generation: generation)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.indexingGeneration == generation else { return }
+                self.indexingWorkspaceRoot = nil
+                self.workspaceIndexTask = nil
+                if self.pdfSearchController.searchScope > 0,
+                   !self.pdfSearchController.searchField.stringValue.isEmpty {
+                    self.pdfSearchController.performSearch(self.pdfSearchController.searchField.stringValue)
+                }
+                if self.commandPaletteController.panel.isVisible,
+                   self.commandPaletteController.searchField.stringValue.hasPrefix("//") {
+                    self.commandPaletteController.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
                 }
             }
-        } else {
-            indexingWorkspaceRoot = nil
         }
     }
 
@@ -1222,6 +1244,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func transitionToReaderLayout(mode: AppContentMode) {
         let frame = window.frame
         contentMode = mode
+        updateWorkspaceIndex(rootPath: mode == .workspace ? workspaceController.rootNode?.path : nil)
 
         if window.contentViewController !== readerRoot {
             (splitViewController.splitView as? ReaderSplitView)?.setSidebarWidthConstraint(0, visible: mode == .workspace)
@@ -1253,6 +1276,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         let frame = window.frame
         contentMode = .home
+        updateWorkspaceIndex(rootPath: nil)
+        pdfSearchController.cancelAndReset()
         window.toolbar?.isVisible = true
         homeScreenController.refreshContent()
         window.title = "Iridescence PDF Reader"
@@ -1304,10 +1329,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if tab.mode == .workspace, let root = tab.workspaceRoot, workspaceController.rootNode?.path != root {
             workspaceController.loadWorkspace(rootURL: URL(fileURLWithPath: root))
             refreshPaletteWorkspaceFiles(root: root)
-            beginIndexingWorkspace(rootPath: root)
         }
         if contentMode != tab.mode {
             transitionToReaderLayout(mode: tab.mode)
+        } else {
+            updateWorkspaceIndex(rootPath: tab.mode == .workspace ? tab.workspaceRoot : nil)
         }
         applyActiveTabToReader(restoreSavedPosition: false)
         if tab.mode == .workspace && SettingsManager.shared.autoRevealSidebar {
@@ -2193,6 +2219,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         SettingsWindowController.shared.showWindow()
     }
 
+    @objc public func openInKnowledge(_ sender: Any?) {
+        guard let path = tabManager.activeTab?.path,
+              URL(fileURLWithPath: path).pathExtension.lowercased() == "pdf",
+              FileManager.default.fileExists(atPath: path) else {
+            UtilityWindows.shared.showError(title: "No PDF Open", message: "Open a PDF before sending it to Knowledge.")
+            return
+        }
+        let installedKnowledge = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.111iridescence.knowledge")
+        #if DEBUG
+        let knowledge = ProcessInfo.processInfo.environment["KNOWLEDGE_TEST_APP"].map { URL(fileURLWithPath: $0) } ?? installedKnowledge
+        #else
+        let knowledge = installedKnowledge
+        #endif
+        guard let knowledge else {
+            UtilityWindows.shared.showError(title: "Knowledge Unavailable", message: "Install Iridescence Knowledge to open this PDF there.")
+            return
+        }
+        NSWorkspace.shared.open([URL(fileURLWithPath: path)], withApplicationAt: knowledge, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            if error != nil {
+                Task { @MainActor in UtilityWindows.shared.showError(title: "Could Not Open Knowledge", message: "The PDF could not be sent to Knowledge.") }
+            }
+        }
+    }
+
     @objc private func menuSelectNextTab(_ sender: Any?) {
         selectNextTab()
     }
@@ -2239,6 +2289,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         openFolderItem.keyEquivalentModifierMask = [.command, .shift]
         openFolderItem.target = self
         fileMenu.addItem(openFolderItem)
+
+        let knowledgeItem = NSMenuItem(title: "Open in Iridescence Knowledge…", action: #selector(openInKnowledge(_:)), keyEquivalent: "")
+        knowledgeItem.target = self
+        fileMenu.addItem(knowledgeItem)
 
         fileMenu.addItem(.separator())
 

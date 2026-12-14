@@ -34,7 +34,7 @@ jobs:
       - name: Validate release version alignment
         run: |
           set -euo pipefail
-          RELEASE_VERSION="2.4.0"
+          RELEASE_VERSION="2.5.0"
           REF_NAME="${{ github.ref_name }}"
           if [[ "$REF_NAME" == v* ]]; then
             TAG_VERSION="${REF_NAME#v}"

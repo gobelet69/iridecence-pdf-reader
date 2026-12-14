@@ -32,6 +32,119 @@ final class IridescenceTests: XCTestCase {
         XCTAssertTrue(index.search("needle", within: "/tmp/bogus").isEmpty)
     }
 
+    func testWorkspaceIndexMigratesOnlyItsActiveWorkspaceAndRejectsLateWriters() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let first = directory.appendingPathComponent("Notes")
+        let second = directory.appendingPathComponent("Notes Archive")
+        for folder in [first, second] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        func fixture(in folder: URL, words: String) throws -> IndexedDocument {
+            let path = folder.appendingPathComponent("Document.pdf").path
+            VisualQAHarness.ensureRichTestPDF(at: path, forceSynthetic: true)
+            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            let date = try XCTUnwrap(attributes[.modificationDate] as? Date)
+            let size = try XCTUnwrap(attributes[.size] as? UInt64)
+            return IndexedDocument(path: path, mtime: UInt64(date.timeIntervalSince1970),
+                                   fileSize: size, pageTexts: [words])
+        }
+
+        let firstPDF = try fixture(in: first, words: "First workspace needle")
+        let secondPDF = try fixture(in: second, words: "Second workspace needle")
+        let obsolete = IndexedDocument(path: first.appendingPathComponent("Missing.pdf").path,
+                                       mtime: 0, fileSize: 0, pageTexts: ["Deleted needle"])
+        let legacy = directory.appendingPathComponent("workspace_index.bin")
+        let combined = WorkspaceIndex.serialize([firstPDF, secondPDF, obsolete])
+        try combined.write(to: legacy)
+
+        let index = WorkspaceIndex()
+        let firstLoad = index.beginWorkspace()
+        index.indexWorkspaceDirectory(first.path, generation: firstLoad, legacyCache: legacy)
+        XCTAssertEqual(index.allDocuments(), [firstPDF])
+        XCTAssertEqual(index.search("needle").map(\.pdfPath), [firstPDF.path])
+
+        let secondLoad = index.beginWorkspace()
+        XCTAssertTrue(index.allDocuments().isEmpty)
+        index.indexWorkspaceDirectory(second.path, generation: secondLoad, legacyCache: legacy)
+        index.indexWorkspaceDirectory(first.path, generation: firstLoad, legacyCache: legacy)
+        XCTAssertEqual(index.allDocuments(), [secondPDF])
+        XCTAssertTrue(index.search("needle", within: first.path).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: legacy), combined)
+
+        // The per-workspace file is enough to reopen a migrated workspace.
+        try FileManager.default.removeItem(at: legacy)
+        let reopen = index.beginWorkspace()
+        index.indexWorkspaceDirectory(first.path, generation: reopen, legacyCache: legacy)
+        XCTAssertEqual(index.allDocuments(), [firstPDF])
+        index.clear()
+        index.indexWorkspaceDirectory(first.path, generation: reopen, legacyCache: legacy)
+        XCTAssertTrue(index.allDocuments().isEmpty)
+    }
+
+    func testWorkspaceSearchRemainsAvailableWhenCacheCannotBeWritten() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let workspace = directory.appendingPathComponent("workspace")
+        let path = workspace.appendingPathComponent("Notes.pdf").path
+        let nonDirectory = directory.appendingPathComponent("blocked-cache")
+        let legacy = nonDirectory.appendingPathComponent("legacy.bin")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        VisualQAHarness.ensureRichTestPDF(at: path, title: "CacheBoundaryFixture", forceSynthetic: true)
+        let marker = Data("Keep this file".utf8)
+        try marker.write(to: nonDirectory, options: .atomic)
+
+        let index = WorkspaceIndex()
+        index.indexWorkspaceDirectory(workspace.path, generation: index.beginWorkspace(), legacyCache: legacy)
+        XCTAssertEqual(index.allDocuments().map(\.path), [path])
+        XCTAssertTrue(index.search("CacheBoundaryFixture", within: workspace.path).allSatisfy { $0.pdfPath == path })
+        XCTAssertFalse(index.search("CacheBoundaryFixture", within: workspace.path).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: nonDirectory), marker)
+    }
+
+    func testWorkspaceIndexRebuildsAnUnreadableCachePayload() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let workspace = directory.appendingPathComponent("workspace")
+        let path = workspace.appendingPathComponent("Notes.pdf").path
+        let legacy = directory.appendingPathComponent("legacy.bin")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        VisualQAHarness.ensureRichTestPDF(at: path, title: "CacheReconstructionFixture", forceSynthetic: true)
+
+        let index = WorkspaceIndex()
+        index.indexWorkspaceDirectory(workspace.path, generation: index.beginWorkspace(), legacyCache: legacy)
+        let directoryOfCaches = WorkspaceIndex.workspaceCacheDirectory(beside: legacy)
+        let files = try FileManager.default.contentsOfDirectory(at: directoryOfCaches, includingPropertiesForKeys: nil)
+        XCTAssertEqual(files.count, 1)
+        let cache = try XCTUnwrap(files.first)
+        try Data("invalid cache payload".utf8).write(to: cache, options: .atomic)
+
+        let reloaded = WorkspaceIndex()
+        reloaded.indexWorkspaceDirectory(workspace.path, generation: reloaded.beginWorkspace(), legacyCache: legacy)
+        XCTAssertEqual(reloaded.allDocuments(), index.allDocuments())
+        XCTAssertEqual(WorkspaceIndex.deserialize(try Data(contentsOf: cache)), reloaded.allDocuments())
+    }
+
+    func testWorkspaceIndexAcceptsPreEpochModificationDates() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let workspace = directory.appendingPathComponent("workspace")
+        let path = workspace.appendingPathComponent("Archive.pdf").path
+        let legacy = directory.appendingPathComponent("legacy.bin")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        VisualQAHarness.ensureRichTestPDF(at: path, title: "Archive", forceSynthetic: true)
+        let index = WorkspaceIndex()
+        for timestamp in [-1_000.0, -900.0] {
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: timestamp)], ofItemAtPath: path
+            )
+            let recorded = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)
+            XCTAssertLessThan(recorded.timeIntervalSince1970, 0)
+            index.indexWorkspaceDirectory(workspace.path, generation: index.beginWorkspace(), legacyCache: legacy)
+            let indexed = try XCTUnwrap(index.document(forPath: path))
+            XCTAssertEqual(indexed.mtime, UInt64(bitPattern: Int64(timestamp)))
+            XCTAssertFalse(indexed.pageTexts.isEmpty)
+        }
+    }
+
     func testWorkspaceSearchIncludesLinkedFolderAndHighlightsResult() throws {
         _ = NSApplication.shared
         let parent = URL(fileURLWithPath: "/tmp/pdf-search-\(UUID().uuidString)")
@@ -49,6 +162,7 @@ final class IridescenceTests: XCTestCase {
         let index = WorkspaceIndex()
         index.upsert(IndexedDocument(path: linkedPDF, mtime: 0, fileSize: 0, pageTexts: ["cryptanalysis"]))
         XCTAssertEqual(index.search("cryptanalysis", within: workspace.path).count, 1)
+        XCTAssertEqual(index.search("cryptanalysis", within: external.path).map(\.pdfPath), [linkedPDF])
         let doc = try XCTUnwrap(PDFDocument(url: pdf))
         let view = PDFView()
         view.document = doc
@@ -475,6 +589,17 @@ final class IridescenceTests: XCTestCase {
     }
 
     // MARK: - 6. Workspace IRIDX1 Binary Index & Defensive DoS Bounds Tests
+
+    func testWorkspaceIndexSerializationCapsUTF8Bytes() throws {
+        let path = "/" + String(repeating: "x", count: WorkspaceIndex.maxPathLength)
+        let text = String(repeating: "é", count: WorkspaceIndex.maxPageTextLength / 2 + 2)
+        let original = IndexedDocument(path: path, mtime: 123, fileSize: 456, pageTexts: [text, "next"])
+        let decoded = try XCTUnwrap(WorkspaceIndex.deserialize(WorkspaceIndex.serialize([original]))?.first)
+        XCTAssertEqual(decoded.path, String(path.prefix(WorkspaceIndex.maxPathLength)))
+        XCTAssertEqual(decoded.pageTexts, [String(text.prefix(WorkspaceIndex.maxPageTextLength / 2)), "next"])
+        XCTAssertEqual(decoded.mtime, original.mtime)
+        XCTAssertEqual(decoded.fileSize, original.fileSize)
+    }
 
     func testWorkspaceIndexBinaryRoundtripAndSearch() {
         let docs = [

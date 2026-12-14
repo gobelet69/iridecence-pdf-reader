@@ -355,7 +355,7 @@ final class HomeScreenLayoutTests: XCTestCase {
         app.openFile(at: files[0], fromWorkspaceSidebar: true)
         app.openFile(at: files[1], fromWorkspaceSidebar: true, pageIndex: 1)
         XCTAssertEqual(app.tabManager.tabCount, 2)
-        weak var closedTab = app.tabManager.tabs.first
+        let closedTab = { [weak tab = app.tabManager.tabs.first] in tab }
         let current = try XCTUnwrap(app.pdfView.document)
         XCTAssertEqual(current.pageCount, 3)
         let page = app.pdfView.currentPage
@@ -368,7 +368,7 @@ final class HomeScreenLayoutTests: XCTestCase {
         XCTAssertEqual((toggle.accessibilityValue() as? NSNumber)?.boolValue, false)
         XCTAssertTrue(app.tabBarView.isHidden)
         XCTAssertEqual(app.tabManager.tabCount, 1)
-        XCTAssertNil(closedTab)
+        XCTAssertNil(closedTab())
         XCTAssertTrue(app.pdfView.document === current)
         XCTAssertTrue(app.pdfView.currentPage === page)
         XCTAssertEqual(app.pdfView.scaleFactor, zoom)

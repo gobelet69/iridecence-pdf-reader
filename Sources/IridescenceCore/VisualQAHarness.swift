@@ -207,7 +207,6 @@ public enum VisualQAHarness {
         // 6. Reader Workspace Light
         setDarkMode(false)
         app.openFolder(at: URL(fileURLWithPath: wsDir))
-        WorkspaceIndex.shared.indexWorkspaceDirectory(wsDir)
         pumpRunLoop(0.25)
         captureWindowToPNG(window, outPath: "\(outDir)/06-reader-workspace-light.png")
 

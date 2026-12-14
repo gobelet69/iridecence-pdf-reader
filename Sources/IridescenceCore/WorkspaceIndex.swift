@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 import Foundation
 import PDFKit
 
@@ -41,6 +43,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
 
     private let lock = NSLock()
     private var entries: [String: IndexedDocument] = [:]
+    private var workspaceGeneration = UUID()
 
     public init() {}
 
@@ -77,10 +80,28 @@ public final class WorkspaceIndex: @unchecked Sendable {
         return Array(entries.values)
     }
 
+    /// Invalidate outstanding writers before releasing the previous workspace.
+    @discardableResult
+    public func beginWorkspace() -> UUID {
+        lock.withLock {
+            workspaceGeneration = UUID()
+            entries.removeAll()
+            return workspaceGeneration
+        }
+    }
+
     public func clear() {
-        lock.lock()
-        entries.removeAll()
-        lock.unlock()
+        beginWorkspace()
+    }
+
+    static func workspaceCacheDirectory(beside legacyCache: URL = defaultCacheURL()) -> URL {
+        legacyCache.deletingLastPathComponent().appendingPathComponent("workspace_indexes", isDirectory: true)
+    }
+
+    private static func workspaceCacheURL(root: String, legacyCache: URL) -> URL {
+        let hash = SHA256.hash(data: Data(UIConstants.canonicalPath(root).utf8))
+        let name = hash.map { String(format: "%02x", $0) }.joined()
+        return workspaceCacheDirectory(beside: legacyCache).appendingPathComponent(name + ".bin")
     }
 
     // MARK: - Binary IRIDX1 Serialization
@@ -93,7 +114,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
         appendUInt32(&data, UInt32(clampedDocs.count))
 
         for doc in clampedDocs {
-            let pathBytes = Array(doc.path.utf8).prefix(maxPathLength)
+            let pathBytes = Array(doc.path.utf8.prefix(maxPathLength))
             appendUInt32(&data, UInt32(pathBytes.count))
             data.append(contentsOf: pathBytes)
             appendUInt64(&data, doc.mtime)
@@ -103,7 +124,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
             appendUInt32(&data, UInt32(clampedPages.count))
 
             for pageText in clampedPages {
-                let textBytes = Array(pageText.utf8).prefix(maxPageTextLength)
+                let textBytes = Array(pageText.utf8.prefix(maxPageTextLength))
                 appendUInt32(&data, UInt32(textBytes.count))
                 data.append(contentsOf: textBytes)
             }
@@ -112,6 +133,10 @@ public final class WorkspaceIndex: @unchecked Sendable {
     }
 
     public static func deserialize(_ data: Data) -> [IndexedDocument]? {
+        deserialize(data, matchingPath: { $0 })
+    }
+
+    private static func deserialize(_ data: Data, matchingPath: (String) -> String?) -> [IndexedDocument]? {
         guard data.count >= 10 else { return nil }
         let header = Array(data.prefix(6))
         guard header == magicHeader else { return nil }
@@ -125,6 +150,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
         result.reserveCapacity(min(count, 1024))
 
         for _ in 0..<count {
+            guard !Task.isCancelled else { return nil }
             guard let pathLenU32 = readUInt32(data, offset: &offset) else { return nil }
             let pathLen = Int(pathLenU32)
             guard pathLen <= maxPathLength, offset + pathLen <= data.count else { return nil }
@@ -140,20 +166,26 @@ public final class WorkspaceIndex: @unchecked Sendable {
             let pageCount = Int(pageCountU32)
             guard pageCount <= maxPageCount else { return nil }
 
+            let matchedPath = matchingPath(path)
             var pages: [String] = []
-            pages.reserveCapacity(min(pageCount, 256))
+            if matchedPath != nil { pages.reserveCapacity(min(pageCount, 256)) }
 
             for _ in 0..<pageCount {
+                guard !Task.isCancelled else { return nil }
                 guard let textLenU32 = readUInt32(data, offset: &offset) else { return nil }
                 let textLen = Int(textLenU32)
                 guard textLen <= maxPageTextLength, offset + textLen <= data.count else { return nil }
-                let textSlice = data.subdata(in: offset..<(offset + textLen))
+                if matchedPath != nil {
+                    let bytes = data[offset..<(offset + textLen)]
+                    guard let page = String(bytes: bytes, encoding: .utf8) else { return nil }
+                    pages.append(page)
+                }
                 offset += textLen
-                guard let pageStr = String(data: textSlice, encoding: .utf8) else { return nil }
-                pages.append(pageStr)
             }
 
-            result.append(IndexedDocument(path: path, mtime: mtime, fileSize: fileSize, pageTexts: pages))
+            if let matchedPath {
+                result.append(IndexedDocument(path: matchedPath, mtime: mtime, fileSize: fileSize, pageTexts: pages))
+            }
         }
 
         return result
@@ -179,43 +211,100 @@ public final class WorkspaceIndex: @unchecked Sendable {
 
     // MARK: - Incremental Indexing & Search
 
-    public func indexWorkspaceDirectory(_ rootPath: String) {
+    public func indexWorkspaceDirectory(_ rootPath: String, generation: UUID,
+                                        legacyCache: URL = WorkspaceIndex.defaultCacheURL()) {
+        guard isCurrent(generation) else { return }
         let pdfPaths = WorkspaceNode.collectAllPDFPaths(in: rootPath)
-        var changed = false
+        guard isCurrent(generation) else { return }
 
+        // Match the exact files the workspace exposes, including linked folders.
+        // Decode page text only for those files when reading the old combined cache.
+        func logicalPath(_ path: String) -> String {
+            UIConstants.stripPrivatePrefix(URL(fileURLWithPath: path).standardizedFileURL.path)
+        }
+        var pathsByIdentity: [String: String] = [:]
         for path in pdfPaths {
-            guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else { continue }
-            let mtime = UInt64((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
-            let size = (attrs[.size] as? UInt64) ?? 0
-
-            if let existing = document(forPath: path), existing.mtime == mtime && existing.fileSize == size {
-                continue
-            }
-
-            autoreleasepool {
-                let url = URL(fileURLWithPath: path)
-                guard let pdfDoc = PDFDocument(url: url), !pdfDoc.isLocked else { return }
-                let pageCount = min(pdfDoc.pageCount, Self.maxPageCount)
-                var pageTexts: [String] = []
-                pageTexts.reserveCapacity(pageCount)
-
-                for i in 0..<pageCount {
-                    let rawText = pdfDoc.page(at: i)?.string ?? ""
-                    if rawText.utf8.count > Self.maxPageTextLength {
-                        let prefix = String(rawText.prefix(Self.maxPageTextLength / 2))
-                        pageTexts.append(prefix)
-                    } else {
-                        pageTexts.append(rawText)
-                    }
-                }
-
-                upsert(IndexedDocument(path: path, mtime: mtime, fileSize: size, pageTexts: pageTexts))
-                changed = true
+            guard isCurrent(generation) else { return }
+            pathsByIdentity[UIConstants.canonicalPath(path)] = path
+            pathsByIdentity[logicalPath(path)] = path
+        }
+        let cache = Self.workspaceCacheURL(root: rootPath, legacyCache: legacyCache)
+        func load(_ file: URL) -> [IndexedDocument]? {
+            guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else { return nil }
+            return Self.deserialize(data) { path in
+                pathsByIdentity[logicalPath(path)]
             }
         }
 
-        if changed {
-            saveToDisk()
+        let saved = load(cache)
+        let documents = saved ?? load(legacyCache) ?? []
+        guard merge(documents, generation: generation) else { return }
+        var changed = saved == nil && !documents.isEmpty
+
+        for path in pdfPaths {
+            guard isCurrent(generation) else { return }
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else { continue }
+            let seconds = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            // Preserve the on-disk UInt64 field and store dates before 1970 without trapping.
+            let mtime = UInt64(bitPattern: Int64(exactly: seconds.rounded(.towardZero)) ?? 0)
+            let size = (attrs[.size] as? UInt64) ?? 0
+            if let existing = document(forPath: path), existing.mtime == mtime && existing.fileSize == size { continue }
+
+            autoreleasepool {
+                guard let pdf = PDFDocument(url: URL(fileURLWithPath: path)), !pdf.isLocked else { return }
+                let pageCount = min(pdf.pageCount, Self.maxPageCount)
+                var pageTexts: [String] = []
+                pageTexts.reserveCapacity(pageCount)
+                for index in 0..<pageCount {
+                    guard !Task.isCancelled else { return }
+                    let text = pdf.page(at: index)?.string ?? ""
+                    if text.utf8.count > Self.maxPageTextLength {
+                        pageTexts.append(String(text.prefix(Self.maxPageTextLength / 2)))
+                    } else {
+                        pageTexts.append(text)
+                    }
+                }
+                let document = IndexedDocument(path: path, mtime: mtime, fileSize: size, pageTexts: pageTexts)
+                if merge(CollectionOfOne(document), generation: generation) { changed = true }
+            }
+        }
+
+        if changed { saveWorkspaceCache(at: cache, generation: generation) }
+    }
+
+    private func isCurrent(_ generation: UUID) -> Bool {
+        !Task.isCancelled && lock.withLock { workspaceGeneration == generation }
+    }
+
+    private func merge(_ documents: some Sequence<IndexedDocument>, generation: UUID) -> Bool {
+        lock.withLock {
+            guard !Task.isCancelled, workspaceGeneration == generation else { return false }
+            for document in documents where entries.count < Self.maxItemCount || entries[document.path] != nil {
+                entries[document.path] = document
+            }
+            return true
+        }
+    }
+
+    private func saveWorkspaceCache(at url: URL, generation: UUID) {
+        let snapshot: [IndexedDocument]? = lock.withLock {
+            guard workspaceGeneration == generation, !Task.isCancelled else { return nil }
+            return Array(entries.values)
+        }
+        guard let snapshot else { return }
+        let temporary = url.appendingPathExtension(UUID().uuidString + ".tmp")
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            try Self.serialize(snapshot).write(to: temporary)
+            lock.withLock {
+                // Commit only if this workspace still owns the index. The write
+                // itself stays outside the lock so switching remains immediate.
+                guard workspaceGeneration == generation, !Task.isCancelled else { return }
+                _ = rename(temporary.path, url.path)
+            }
+        } catch {
+            // Search remains available from memory when caching is unavailable.
         }
     }
 
@@ -224,18 +313,27 @@ public final class WorkspaceIndex: @unchecked Sendable {
         guard !trimmed.isEmpty else { return [] }
 
         let docs = allDocuments().sorted { $0.path < $1.path }
+        let slashes = CharacterSet(charactersIn: "/")
+        let scope: (logicalPrefix: String, canonicalPrefix: String)? = root.flatMap { root in
+            let canonical = UIConstants.canonicalPath(root).trimmingCharacters(in: slashes)
+            guard !canonical.isEmpty else { return nil }
+            let logical = URL(fileURLWithPath: root).standardizedFileURL.path.trimmingCharacters(in: slashes)
+            return (logical + "/", canonical + "/")
+        }
         var matches: [WorkspaceSearchMatch] = []
 
         for doc in docs {
-            if let root {
-                let directory = UIConstants.canonicalPath(root).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                let path = UIConstants.canonicalPath(doc.path).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                let logicalRoot = URL(fileURLWithPath: root).standardizedFileURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                let logicalPath = URL(fileURLWithPath: doc.path).standardizedFileURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                guard directory.isEmpty || path.hasPrefix(directory + "/") || logicalPath.hasPrefix(logicalRoot + "/") else { continue }
+            guard !Task.isCancelled else { return [] }
+            if let scope {
+                let logicalPath = URL(fileURLWithPath: doc.path).standardizedFileURL.path.trimmingCharacters(in: slashes)
+                if !logicalPath.hasPrefix(scope.logicalPrefix) {
+                    let canonicalPath = UIConstants.canonicalPath(doc.path).trimmingCharacters(in: slashes)
+                    guard canonicalPath.hasPrefix(scope.canonicalPrefix) else { continue }
+                }
             }
             let fileName = URL(fileURLWithPath: doc.path).lastPathComponent
             for (pageIdx, pageText) in doc.pageTexts.enumerated() {
+                guard !Task.isCancelled else { return [] }
                 if let range = pageText.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) {
                     let snippet = Self.buildSnippet(in: pageText, matchRange: range)
                     matches.append(WorkspaceSearchMatch(

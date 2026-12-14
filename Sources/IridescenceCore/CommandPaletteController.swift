@@ -443,15 +443,15 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
             let wsQuery = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
             if wsQuery.isEmpty {
                 built.append(PaletteItem(
-                    title: "Type a keyword after // to search across all workspace PDFs",
+                    title: "Type a keyword after // to search the current workspace",
                     subtitle: "Full-text workspace index search",
                     badge: "Workspace",
                     iconName: "doc.text.magnifyingglass",
                     action: .executeCommand("noop"),
                     score: 100
                 ))
-            } else {
-                let matches = WorkspaceIndex.shared.search(wsQuery, maxResults: 30)
+            } else if SettingsManager.shared.deepWorkspaceSearch, let root = workspaceRootProvider?() {
+                let matches = WorkspaceIndex.shared.search(wsQuery, maxResults: 30, within: root)
                 for m in matches {
                     built.append(PaletteItem(
                         title: m.snippet,
@@ -711,7 +711,7 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         queryGeneration = UUID()
         let generation = queryGeneration
-        if query.hasPrefix("//"), let root = workspaceRootProvider?() {
+        if query.hasPrefix("//"), SettingsManager.shared.deepWorkspaceSearch, let root = workspaceRootProvider?() {
             let term = String(query.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
             if !term.isEmpty {
                 modePillBadge.stringValue = "WORKSPACE"
@@ -722,7 +722,8 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
                     guard !Task.isCancelled else { return }
                     let found = matches.map { PaletteItem(title: $0.snippet, subtitle: "\($0.fileName) — Page \($0.pageIndex + 1)", badge: "p.\($0.pageIndex + 1)", iconName: "doc.text.magnifyingglass", action: .openFileAtPage($0.pdfPath, $0.pageIndex), score: 500) }
                     await MainActor.run {
-                        guard let self, self.queryGeneration == generation else { return }
+                        guard let self, self.queryGeneration == generation,
+                              self.workspaceRootProvider?() == root, SettingsManager.shared.deepWorkspaceSearch else { return }
                         self.items = found
                         self.tableView.reloadData()
                         self.resizePanelForItemCount(found.count)

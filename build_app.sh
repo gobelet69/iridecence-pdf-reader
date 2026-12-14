@@ -81,9 +81,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'PLIST'
     <key>NSAccentColorName</key>
     <string>ReaderAccent</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.4.0</string>
+    <string>2.5.0</string>
     <key>CFBundleVersion</key>
-    <string>240</string>
+    <string>250</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
@@ -92,6 +92,11 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'PLIST'
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>CFBundleURLTypes</key>
+    <array><dict>
+        <key>CFBundleURLName</key><string>Iridescence Reader document handoff</string>
+        <key>CFBundleURLSchemes</key><array><string>iridescence-reader</string></array>
+    </dict></array>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -130,4 +135,4 @@ fi
 echo "Ad-hoc signing $APP_BUNDLE..."
 codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
 
-echo "Done! Built 100% Native Swift '$APP_BUNDLE' (v2.4.0)."
+echo "Done! Built 100% Native Swift '$APP_BUNDLE' (v2.5.0)."

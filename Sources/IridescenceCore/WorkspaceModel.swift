@@ -559,14 +559,14 @@ public final class WorkspaceNode: NSObject {
         var visitedDirs: Set<String> = []
 
         func walk(_ currentDir: String, depth: Int) {
-            guard depth <= maxRecursionDepth, results.count < maxItems else { return }
+            guard !Task.isCancelled, depth <= maxRecursionDepth, results.count < maxItems else { return }
             let canon = UIConstants.canonicalPath(currentDir)
             guard !canon.isEmpty, !visitedDirs.contains(canon) else { return }
             visitedDirs.insert(canon)
 
             let children = scanImmediateChildren(at: currentDir, showHiddenFiles: showHiddenFiles)
             for child in children {
-                if results.count >= maxItems { break }
+                if Task.isCancelled || results.count >= maxItems { break }
                 if child.isDirectory {
                     walk(child.path, depth: depth + 1)
                 } else {

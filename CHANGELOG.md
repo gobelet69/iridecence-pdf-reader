@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.5.0] - 2026-12-14
+
+- Index the active workspace, store a separate cache for each folder and stop stale indexing work when switching.
+- Reduce repeated path resolution during workspace full-text search, including support for linked folders.
+- Preserve workspace sessions and single-document mode while hardening cache recovery and file dates.
+- Reduce temporary allocations when writing bounded index records.
+
 ## [2.4.0] - 2026-12-13
 
 - Added a persistent toolbar switch for single-document mode. Reader keeps the current PDF and closes the other tabs when tabs are disabled.

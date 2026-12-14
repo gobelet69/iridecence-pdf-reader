@@ -60,6 +60,39 @@ final class PDFOriginalSaveTests: XCTestCase {
             .contains(where: { $0.hasPrefix(".iridescence-") }))
     }
 
+    func testInvalidSnapshotKeepsOriginalAndRemovesTemporaryFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-invalid-snapshot-\(UUID())")
+        let target = directory.appendingPathComponent("Original.pdf")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        VisualQAHarness.ensureRichTestPDF(at: target.path, forceSynthetic: true)
+        let original = try Data(contentsOf: target)
+        let revision = try XCTUnwrap(PDFFileRevision.read(at: target))
+
+        let invalid = Data(repeating: 0x41, count: 128)
+        XCTAssertThrowsError(try AnnotationsManager.saveOriginalPDF(invalid, at: target.path, matching: revision))
+        XCTAssertEqual(try Data(contentsOf: target), original)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["Original.pdf"])
+    }
+
+    func testReadOnlySaveDirectoryKeepsOriginal() throws {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent("pdf-read-only-\(UUID())")
+        let target = directory.appendingPathComponent("Original.pdf")
+        defer {
+            try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            try? manager.removeItem(at: directory)
+        }
+        VisualQAHarness.ensureRichTestPDF(at: target.path, forceSynthetic: true)
+        let original = try Data(contentsOf: target)
+        let revision = try XCTUnwrap(PDFFileRevision.read(at: target))
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        try XCTSkipIf(manager.isWritableFile(atPath: directory.path), "Test process bypasses directory permissions")
+
+        XCTAssertThrowsError(try AnnotationsManager.saveOriginalPDF(original, at: target.path, matching: revision))
+        XCTAssertEqual(try Data(contentsOf: target), original)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: directory.path), ["Original.pdf"])
+    }
+
     func testSaveAsCannotReachProtectedDirectoryThroughAnAlias() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-protected-alias-\(UUID())")
         let protectedFolder = root.appendingPathComponent("Documents/MASTER")

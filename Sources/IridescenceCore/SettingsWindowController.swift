@@ -449,15 +449,18 @@ public final class SettingsWindowController: NSObject {
     }
 
     @objc private func restoreDefaultsClicked(_ sender: Any?) {
+        let previousIndexing = SettingsManager.shared.deepWorkspaceSearch
         SettingsManager.shared.restoreAllDefaults()
         SettingsManager.shared.applySavedAppearance()
         syncControlsFromSettings()
         onSettingsChanged?()
+        if previousIndexing != SettingsManager.shared.deepWorkspaceSearch { onIndexingChanged?() }
     }
 
     @objc private func clearIndexCacheClicked(_ sender: Any?) {
         WorkspaceIndex.shared.clear()
         try? FileManager.default.removeItem(at: WorkspaceIndex.defaultCacheURL())
+        try? FileManager.default.removeItem(at: WorkspaceIndex.workspaceCacheDirectory())
         AppLogger.shared.log(.workspace, "Cleared workspace search index cache")
         onIndexingChanged?()
     }

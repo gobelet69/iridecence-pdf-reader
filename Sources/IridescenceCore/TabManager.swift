@@ -227,6 +227,8 @@ public final class TabBarView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         ReaderAppearance.applyPanelBackground(to: self, color: ReaderAppearance.panel)
 
+        // The clipped document view is sized explicitly after fitting its tab pills.
+        stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.orientation = .horizontal
         stackView.alignment = .centerY
         stackView.spacing = 4
