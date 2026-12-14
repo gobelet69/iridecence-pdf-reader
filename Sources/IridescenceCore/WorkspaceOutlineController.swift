@@ -31,6 +31,19 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
     private var directoryWatchSource: DispatchSourceFileSystemObject?
     private var directoryFileDescriptor: Int32 = -1
     private var debounceReloadWorkItem: DispatchWorkItem?
+    private static let rowReuseID = NSUserInterfaceItemIdentifier("WorkspaceRowView")
+    private static let cellLocalID = NSUserInterfaceItemIdentifier("WorkspaceCellLocal")
+    private static let cellBadgeID = NSUserInterfaceItemIdentifier("WorkspaceCellBadge")
+    private static let cellSpinnerID = NSUserInterfaceItemIdentifier("WorkspaceCellSpinner")
+    private static var symbolCache: [String: NSImage] = [:]
+
+    private static func cachedSymbol(_ name: String) -> NSImage? {
+        if let img = symbolCache[name] { return img }
+        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        img.isTemplate = true
+        symbolCache[name] = img
+        return img
+    }
 
     public override init() {
         self.outlineView = NSOutlineView(frame: NSRect(x: 0, y: 0, width: 230, height: 680))
@@ -520,73 +533,53 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
     }
 
     public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        let rowView = GlassTableRowView()
+        let rowView: GlassTableRowView
+        if let reused = outlineView.makeView(withIdentifier: Self.rowReuseID, owner: self) as? GlassTableRowView {
+            rowView = reused
+        } else {
+            rowView = GlassTableRowView()
+            rowView.identifier = Self.rowReuseID
+        }
         rowView.marksActiveDocument = isActiveDocument(item)
         let idx = outlineView.row(forItem: item)
-        if idx >= 0 && idx == hoverCoordinator.currentRow {
-            rowView.isHovered = true
-        }
+        rowView.isHovered = (idx >= 0 && idx == hoverCoordinator.currentRow)
         return rowView
     }
 
     public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? WorkspaceNode else { return nil }
 
-        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: 28))
+        let needsSpinner = node.iCloudStatus.isInFlight
+        let needsBadge = !needsSpinner && node.iCloudStatus.isBadgeVisible
+        let reuseID = needsSpinner ? Self.cellSpinnerID : (needsBadge ? Self.cellBadgeID : Self.cellLocalID)
 
-        let iconView = NSImageView()
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        let symbolName = node.isDirectory ? "folder" : "doc.richtext"
-        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
-            img.isTemplate = true
-            iconView.image = img
-            if node.isDirectory {
-                iconView.contentTintColor = NSColor.secondaryLabelColor
-            } else if node.iCloudStatus == .cloudOnly {
-                iconView.contentTintColor = NSColor.secondaryLabelColor
-            } else if node.iCloudStatus == .failed || node.iCloudStatus == .unavailable {
-                iconView.contentTintColor = .systemRed
-            } else {
-                iconView.contentTintColor = NSColor.secondaryLabelColor.withAlphaComponent(0.85)
-            }
+        let cell: WorkspaceOutlineCellView
+        if let reused = outlineView.makeView(withIdentifier: reuseID, owner: self) as? WorkspaceOutlineCellView {
+            cell = reused
+        } else {
+            cell = WorkspaceOutlineCellView(hasSpinner: needsSpinner, hasBadge: needsBadge)
+            cell.identifier = reuseID
         }
 
-        let displayName = node.isDirectory ? node.name : URL(fileURLWithPath: node.name).deletingPathExtension().lastPathComponent
-        let label = NSTextField(labelWithString: displayName.isEmpty ? node.name : displayName)
-        label.font = .systemFont(ofSize: 13, weight: .regular)
-        label.textColor = (node.iCloudStatus == .cloudOnly) ? .secondaryLabelColor : .labelColor
-        label.lineBreakMode = .byTruncatingTail
-        label.maximumNumberOfLines = 1
-        label.usesSingleLineMode = true
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label.toolTip = node.name
-        label.translatesAutoresizingMaskIntoConstraints = false
+        let symbolName = node.isDirectory ? "folder" : "doc.richtext"
+        cell.iconView.image = Self.cachedSymbol(symbolName)
+        if node.isDirectory || node.iCloudStatus == .cloudOnly {
+            cell.iconView.contentTintColor = .secondaryLabelColor
+        } else if node.iCloudStatus == .failed || node.iCloudStatus == .unavailable {
+            cell.iconView.contentTintColor = .systemRed
+        } else {
+            cell.iconView.contentTintColor = NSColor.secondaryLabelColor.withAlphaComponent(0.85)
+        }
 
-        cell.addSubview(iconView)
-        cell.addSubview(label)
+        let displayName = node.isDirectory ? node.name : UIConstants.fastFileStem(node.name)
+        cell.label.stringValue = displayName.isEmpty ? node.name : displayName
+        cell.label.textColor = (node.iCloudStatus == .cloudOnly) ? .secondaryLabelColor : .labelColor
+        cell.label.toolTip = node.name
 
-        var trailingConstraint = label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8.0)
-
-        if node.iCloudStatus.isInFlight {
-            let spinner = NSProgressIndicator()
-            spinner.style = .spinning
-            spinner.controlSize = .small
-            spinner.isIndeterminate = true
+        if needsSpinner, let spinner = cell.spinner {
             spinner.startAnimation(nil)
             spinner.toolTip = "Downloading “\(node.name)” from iCloud Drive…"
-            spinner.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(spinner)
-
-            trailingConstraint = label.trailingAnchor.constraint(equalTo: spinner.leadingAnchor, constant: -6.0)
-            NSLayoutConstraint.activate([
-                spinner.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8.0),
-                spinner.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                spinner.widthAnchor.constraint(equalToConstant: 14.0),
-                spinner.heightAnchor.constraint(equalToConstant: 14.0)
-            ])
-        } else if node.iCloudStatus.isBadgeVisible {
-            let statusIcon = NSImageView()
-            statusIcon.translatesAutoresizingMaskIntoConstraints = false
+        } else if needsBadge, let statusIcon = cell.statusIcon {
             let (cloudSymbol, tint, tip): (String, NSColor, String) = {
                 switch node.iCloudStatus {
                 case .cloudOnly:
@@ -599,32 +592,10 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
                     return ("icloud", .secondaryLabelColor, "")
                 }
             }()
-            if let cImg = NSImage(systemSymbolName: cloudSymbol, accessibilityDescription: tip) {
-                cImg.isTemplate = true
-                statusIcon.image = cImg
-                statusIcon.contentTintColor = tint
-            }
+            statusIcon.image = Self.cachedSymbol(cloudSymbol)
+            statusIcon.contentTintColor = tint
             statusIcon.toolTip = tip
-            cell.addSubview(statusIcon)
-            trailingConstraint = label.trailingAnchor.constraint(equalTo: statusIcon.leadingAnchor, constant: -6.0)
-            NSLayoutConstraint.activate([
-                statusIcon.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8.0),
-                statusIcon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                statusIcon.widthAnchor.constraint(equalToConstant: 15.0),
-                statusIcon.heightAnchor.constraint(equalToConstant: 15.0)
-            ])
         }
-
-        NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4.0),
-            iconView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 15.0),
-            iconView.heightAnchor.constraint(equalToConstant: 15.0),
-
-            label.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6.0),
-            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            trailingConstraint
-        ])
 
         return cell
     }
@@ -762,5 +733,85 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
 
     @objc public func mouseExited(with event: NSEvent) {
         hoverCoordinator.clear(in: outlineView)
+    }
+}
+
+@MainActor
+private final class WorkspaceOutlineCellView: NSView {
+    let iconView = NSImageView()
+    let label = NSTextField(labelWithString: "")
+    let spinner: NSProgressIndicator?
+    let statusIcon: NSImageView?
+
+    init(hasSpinner: Bool, hasBadge: Bool) {
+        if hasSpinner {
+            let sp = NSProgressIndicator()
+            sp.style = .spinning
+            sp.controlSize = .small
+            sp.isIndeterminate = true
+            sp.translatesAutoresizingMaskIntoConstraints = false
+            self.spinner = sp
+            self.statusIcon = nil
+        } else if hasBadge {
+            let st = NSImageView()
+            st.translatesAutoresizingMaskIntoConstraints = false
+            self.spinner = nil
+            self.statusIcon = st
+        } else {
+            self.spinner = nil
+            self.statusIcon = nil
+        }
+        super.init(frame: NSRect(x: 0, y: 0, width: 210, height: 28))
+        setup()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setup() {
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        label.font = .systemFont(ofSize: 13, weight: .regular)
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.usesSingleLineMode = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(iconView)
+        addSubview(label)
+
+        var trailingConstraint = label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8.0)
+        if let spinner {
+            addSubview(spinner)
+            trailingConstraint = label.trailingAnchor.constraint(equalTo: spinner.leadingAnchor, constant: -6.0)
+            NSLayoutConstraint.activate([
+                spinner.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8.0),
+                spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
+                spinner.widthAnchor.constraint(equalToConstant: 14.0),
+                spinner.heightAnchor.constraint(equalToConstant: 14.0)
+            ])
+        } else if let statusIcon {
+            addSubview(statusIcon)
+            trailingConstraint = label.trailingAnchor.constraint(equalTo: statusIcon.leadingAnchor, constant: -6.0)
+            NSLayoutConstraint.activate([
+                statusIcon.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8.0),
+                statusIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
+                statusIcon.widthAnchor.constraint(equalToConstant: 15.0),
+                statusIcon.heightAnchor.constraint(equalToConstant: 15.0)
+            ])
+        }
+
+        NSLayoutConstraint.activate([
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4.0),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 15.0),
+            iconView.heightAnchor.constraint(equalToConstant: 15.0),
+
+            label.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6.0),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            trailingConstraint
+        ])
     }
 }

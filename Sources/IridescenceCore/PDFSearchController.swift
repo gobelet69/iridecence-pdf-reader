@@ -55,6 +55,9 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
 
     private let hoverCoordinator = HoverCoordinator()
     private weak var activeSearchDocument: PDFDocument?
+    private static let rowReuseID = NSUserInterfaceItemIdentifier("SearchRowView")
+    private static let singleCellID = NSUserInterfaceItemIdentifier("SearchSingleCell")
+    private static let workspaceCellID = NSUserInterfaceItemIdentifier("SearchWorkspaceCell")
 
     public init(pdfView: PDFView?) {
         self.pdfView = pdfView
@@ -466,69 +469,43 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
     }
 
     public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        let rowView = GlassTableRowView()
-        let idx = outlineView.row(forItem: item)
-        if idx >= 0 && idx == hoverCoordinator.currentRow {
-            rowView.isHovered = true
+        let rowView: GlassTableRowView
+        if let reused = outlineView.makeView(withIdentifier: Self.rowReuseID, owner: self) as? GlassTableRowView {
+            rowView = reused
+        } else {
+            rowView = GlassTableRowView()
+            rowView.identifier = Self.rowReuseID
         }
+        let idx = outlineView.row(forItem: item)
+        rowView.isHovered = (idx >= 0 && idx == hoverCoordinator.currentRow)
         return rowView
     }
 
     public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let res = item as? PDFSearchResultItem else { return nil }
-
-        let cell = NSView(frame: NSRect(x: 0, y: 0, width: tableColumn?.width ?? outlineView.bounds.width, height: res.fileName == nil ? 30 : 44))
-
-        let snippetLabel = NSTextField(labelWithString: res.snippet)
-        snippetLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
-        snippetLabel.textColor = .labelColor
-        snippetLabel.lineBreakMode = .byTruncatingTail
-        snippetLabel.maximumNumberOfLines = 1
-        snippetLabel.usesSingleLineMode = true
-        snippetLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        snippetLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        let pageBadge = NSTextField(labelWithString: "p.\(res.pageIndex + 1)")
-        pageBadge.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
-        pageBadge.textColor = .secondaryLabelColor
-        pageBadge.alignment = .right
-        pageBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
-        pageBadge.setContentHuggingPriority(.required, for: .horizontal)
-        pageBadge.translatesAutoresizingMaskIntoConstraints = false
-
-        cell.addSubview(snippetLabel)
-        cell.addSubview(pageBadge)
-
         if let fileName = res.fileName {
-            let fileLabel = NSTextField(labelWithString: fileName)
-            fileLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-            fileLabel.lineBreakMode = .byTruncatingMiddle
-            fileLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            fileLabel.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(fileLabel)
-            snippetLabel.textColor = .secondaryLabelColor
-            NSLayoutConstraint.activate([
-                fileLabel.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
-                fileLabel.topAnchor.constraint(equalTo: cell.topAnchor, constant: 3),
-                fileLabel.trailingAnchor.constraint(lessThanOrEqualTo: pageBadge.leadingAnchor, constant: -6),
-                snippetLabel.leadingAnchor.constraint(equalTo: fileLabel.leadingAnchor),
-                snippetLabel.topAnchor.constraint(equalTo: fileLabel.bottomAnchor, constant: 1),
-                snippetLabel.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8),
-                pageBadge.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12),
-                pageBadge.topAnchor.constraint(equalTo: cell.topAnchor, constant: 3)
-            ])
+            let cell: SearchWorkspaceCellView
+            if let reused = outlineView.makeView(withIdentifier: Self.workspaceCellID, owner: self) as? SearchWorkspaceCellView {
+                cell = reused
+            } else {
+                cell = SearchWorkspaceCellView(frame: NSRect(x: 0, y: 0, width: tableColumn?.width ?? outlineView.bounds.width, height: 44))
+                cell.identifier = Self.workspaceCellID
+            }
+            cell.fileLabel.stringValue = fileName
+            cell.snippetLabel.stringValue = res.snippet
+            cell.pageBadge.stringValue = "p.\(res.pageIndex + 1)"
             return cell
         }
 
-        NSLayoutConstraint.activate([
-            snippetLabel.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6.0),
-            snippetLabel.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            snippetLabel.trailingAnchor.constraint(lessThanOrEqualTo: pageBadge.leadingAnchor, constant: -6.0),
-
-            pageBadge.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12.0),
-            pageBadge.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
-        ])
-
+        let cell: SearchSingleCellView
+        if let reused = outlineView.makeView(withIdentifier: Self.singleCellID, owner: self) as? SearchSingleCellView {
+            cell = reused
+        } else {
+            cell = SearchSingleCellView(frame: NSRect(x: 0, y: 0, width: tableColumn?.width ?? outlineView.bounds.width, height: 30))
+            cell.identifier = Self.singleCellID
+        }
+        cell.snippetLabel.stringValue = res.snippet
+        cell.pageBadge.stringValue = "p.\(res.pageIndex + 1)"
         return cell
     }
 
@@ -566,5 +543,96 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
 
     @objc public func mouseExited(with event: NSEvent) {
         hoverCoordinator.clear(in: outlineView)
+    }
+}
+
+@MainActor
+private final class SearchSingleCellView: NSView {
+    let snippetLabel = NSTextField(labelWithString: "")
+    let pageBadge = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        snippetLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        snippetLabel.textColor = .labelColor
+        snippetLabel.lineBreakMode = .byTruncatingTail
+        snippetLabel.maximumNumberOfLines = 1
+        snippetLabel.usesSingleLineMode = true
+        snippetLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        snippetLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        pageBadge.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
+        pageBadge.textColor = .secondaryLabelColor
+        pageBadge.alignment = .right
+        pageBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pageBadge.setContentHuggingPriority(.required, for: .horizontal)
+        pageBadge.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(snippetLabel)
+        addSubview(pageBadge)
+
+        NSLayoutConstraint.activate([
+            snippetLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6.0),
+            snippetLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            snippetLabel.trailingAnchor.constraint(lessThanOrEqualTo: pageBadge.leadingAnchor, constant: -6.0),
+
+            pageBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12.0),
+            pageBadge.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+@MainActor
+private final class SearchWorkspaceCellView: NSView {
+    let fileLabel = NSTextField(labelWithString: "")
+    let snippetLabel = NSTextField(labelWithString: "")
+    let pageBadge = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        fileLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        fileLabel.lineBreakMode = .byTruncatingMiddle
+        fileLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        fileLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        snippetLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        snippetLabel.textColor = .secondaryLabelColor
+        snippetLabel.lineBreakMode = .byTruncatingTail
+        snippetLabel.maximumNumberOfLines = 1
+        snippetLabel.usesSingleLineMode = true
+        snippetLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        snippetLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        pageBadge.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
+        pageBadge.textColor = .secondaryLabelColor
+        pageBadge.alignment = .right
+        pageBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pageBadge.setContentHuggingPriority(.required, for: .horizontal)
+        pageBadge.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(fileLabel)
+        addSubview(snippetLabel)
+        addSubview(pageBadge)
+
+        NSLayoutConstraint.activate([
+            fileLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            fileLabel.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            fileLabel.trailingAnchor.constraint(lessThanOrEqualTo: pageBadge.leadingAnchor, constant: -6),
+            snippetLabel.leadingAnchor.constraint(equalTo: fileLabel.leadingAnchor),
+            snippetLabel.topAnchor.constraint(equalTo: fileLabel.bottomAnchor, constant: 1),
+            snippetLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            pageBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            pageBadge.topAnchor.constraint(equalTo: topAnchor, constant: 3)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 }

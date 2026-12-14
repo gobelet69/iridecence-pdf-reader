@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import PDFKit
 
@@ -53,12 +54,16 @@ public struct SystemICloudProviderBackend: ICloudProviderBackend, Sendable {
         let logicalURL = ICloudCoordinator.logicalURL(for: url)
         let placeholderURL = ICloudCoordinator.placeholderURL(for: logicalURL)
 
-        let fm = FileManager.default
-        let logicalExists = fm.fileExists(atPath: logicalURL.path)
-        let placeholderExists = fm.fileExists(atPath: placeholderURL.path)
+        var st = stat()
+        let logicalExists = stat(logicalURL.path, &st) == 0
+        var phSt = stat()
+        let placeholderExists = lstat(placeholderURL.path, &phSt) == 0
 
-        if !logicalExists && !placeholderExists && !fm.fileExists(atPath: url.path) {
-            return (.unavailable, nil, "File is no longer available at \(logicalURL.lastPathComponent).")
+        if !logicalExists && !placeholderExists {
+            var urlSt = stat()
+            if lstat(url.path, &urlSt) != 0 {
+                return (.unavailable, nil, "File is no longer available at \(logicalURL.lastPathComponent).")
+            }
         }
 
         let targetInspectionURL = placeholderExists ? placeholderURL : (logicalExists ? logicalURL : url)
@@ -66,8 +71,7 @@ public struct SystemICloudProviderBackend: ICloudProviderBackend, Sendable {
             .isUbiquitousItemKey,
             .ubiquitousItemDownloadingStatusKey,
             .ubiquitousItemIsDownloadingKey,
-            .ubiquitousItemDownloadingErrorKey,
-            .isReadableKey
+            .ubiquitousItemDownloadingErrorKey
         ]
 
         if let values = try? targetInspectionURL.resourceValues(forKeys: keys) {
@@ -81,24 +85,20 @@ public struct SystemICloudProviderBackend: ICloudProviderBackend, Sendable {
                 if dlStatus == .notDownloaded {
                     return (.cloudOnly, nil, nil)
                 }
-                if dlStatus == .current || dlStatus == .downloaded {
-                    if logicalExists {
-                        return (values.isUbiquitousItem == true ? .downloadedVerified : .local, 1.0, nil)
-                    }
+                if (dlStatus == .current || dlStatus == .downloaded) && logicalExists {
+                    return (values.isUbiquitousItem == true ? .downloadedVerified : .local, 1.0, nil)
                 }
             }
-        }
-
-        if let values = try? targetInspectionURL.resourceValues(forKeys: [.isUbiquitousItemKey]),
-           values.isUbiquitousItem == true, logicalExists {
-            return (.downloadedVerified, 1.0, nil)
+            if values.isUbiquitousItem == true && logicalExists {
+                return (.downloadedVerified, 1.0, nil)
+            }
         }
 
         if isPlaceholder || (placeholderExists && !logicalExists) {
             return (.cloudOnly, nil, nil)
         }
 
-        if logicalExists && !fm.isReadableFile(atPath: logicalURL.path) {
+        if logicalExists && access(logicalURL.path, R_OK) != 0 {
             return (.unavailable, nil, "Access denied for “\(logicalURL.lastPathComponent)”.")
         }
 
@@ -467,66 +467,70 @@ public final class WorkspaceNode: NSObject {
         at dirPath: String,
         showHiddenFiles: Bool = SettingsManager.shared.showHiddenFiles
     ) -> [WorkspaceNode] {
-        let fm = FileManager.default
-        // The URL-based enumerator rejects some symlinked directories on macOS.
-        // Keep the logical path so a linked folder remains inside its workspace.
-        guard let names = try? fm.contentsOfDirectory(atPath: dirPath) else {
-            return []
-        }
-        let contents = names.map { URL(fileURLWithPath: (dirPath as NSString).appendingPathComponent($0)) }
+        guard let dir = opendir(dirPath) else { return [] }
+        defer { closedir(dir) }
+        let dfd = dirfd(dir)
 
+        let basePath = dirPath.hasSuffix("/") ? String(dirPath.dropLast()) : dirPath
         var nodesByLogicalKey: [String: WorkspaceNode] = [:]
+        var count = 0
 
-        for fileURL in contents {
-            let rawName = fileURL.lastPathComponent
-            let isICloudPlaceholder = rawName.hasPrefix(".") && rawName.lowercased().hasSuffix(".icloud")
+        while let entry = readdir(dir) {
+            let rawName = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
+            }
+            if rawName == "." || rawName == ".." { continue }
 
+            let isICloudPlaceholder = isICloudPlaceholderName(rawName)
             if !showHiddenFiles && rawName.hasPrefix(".") && !isICloudPlaceholder {
                 continue
             }
 
-            var isDirObj: ObjCBool = false
-            let exists = fm.fileExists(atPath: fileURL.path, isDirectory: &isDirObj)
-            let isDir = exists && isDirObj.boolValue
-
-            if !isDir {
-                let lower = rawName.lowercased()
-                let isPDF = lower.hasSuffix(".pdf") || lower.hasSuffix(".pdf.icloud")
-                if !isPDF {
-                    continue
+            var isDir = false
+            if entry.pointee.d_type == DT_DIR {
+                isDir = true
+            } else if entry.pointee.d_type == DT_REG {
+                isDir = false
+            } else {
+                var st = stat()
+                if fstatat(dfd, rawName, &st, 0) == 0 {
+                    isDir = (st.st_mode & S_IFMT) == S_IFDIR
                 }
             }
 
-            let cloudState: ICloudStatus
-            if isICloudPlaceholder {
-                cloudState = .cloudOnly
-            } else {
-                cloudState = SystemICloudProviderBackend.inspectSystemStatus(for: fileURL).status
+            if !isDir && !isPDFOrPlaceholderName(rawName) {
+                continue
             }
 
-            let logicalKey = ICloudCoordinator.canonicalLogicalKey(for: fileURL)
-            if let existing = nodesByLogicalKey[logicalKey] {
-                // Prefer the materialized `.pdf` entry over `.pdf.icloud` if both briefly coexist
+            let fullPath = basePath + "/" + rawName
+            let cloudState: ICloudStatus = isICloudPlaceholder
+                ? .cloudOnly
+                : SystemICloudProviderBackend.inspectSystemStatus(for: URL(fileURLWithPath: fullPath)).status
+
+            let logicalNameLower = isICloudPlaceholder
+                ? String(rawName.dropFirst().dropLast(".icloud".count)).lowercased()
+                : rawName.lowercased()
+
+            if let existing = nodesByLogicalKey[logicalNameLower] {
                 if existing.path.lowercased().hasSuffix(".icloud") && !isICloudPlaceholder {
-                    nodesByLogicalKey[logicalKey] = WorkspaceNode(
+                    nodesByLogicalKey[logicalNameLower] = WorkspaceNode(
                         name: rawName,
-                        path: fileURL.path,
+                        path: fullPath,
                         isDirectory: isDir,
                         iCloudStatus: cloudState
                     )
                 }
             } else {
-                nodesByLogicalKey[logicalKey] = WorkspaceNode(
+                nodesByLogicalKey[logicalNameLower] = WorkspaceNode(
                     name: rawName,
-                    path: fileURL.path,
+                    path: fullPath,
                     isDirectory: isDir,
                     iCloudStatus: cloudState
                 )
+                count += 1
             }
 
-            if nodesByLogicalKey.count >= maxTotalItems {
-                break
-            }
+            if count >= maxTotalItems { break }
         }
 
         var nodes = Array(nodesByLogicalKey.values)
@@ -539,11 +543,150 @@ public final class WorkspaceNode: NSObject {
         return nodes
     }
 
+    @inline(__always)
+    private static func isICloudPlaceholderName(_ name: String) -> Bool {
+        let utf8 = name.utf8
+        guard utf8.first == UInt8(ascii: "."), utf8.count > 7 else { return false }
+        return name.lowercased().hasSuffix(".icloud")
+    }
+
+    @inline(__always)
+    private static func isPDFOrPlaceholderName(_ name: String) -> Bool {
+        let u = name.utf8
+        let c = u.count
+        if c >= 4 {
+            let i = u.index(u.endIndex, offsetBy: -4)
+            let b0 = u[i], b1 = u[u.index(after: i)], b2 = u[u.index(i, offsetBy: 2)], b3 = u[u.index(i, offsetBy: 3)]
+            if b0 == 46 && (b1 | 32) == 112 && (b2 | 32) == 100 && (b3 | 32) == 102 { // ".pdf"
+                return true
+            }
+        }
+        if c >= 11 {
+            let lower = name.lowercased()
+            return lower.hasSuffix(".pdf.icloud")
+        }
+        return false
+    }
+
     public func loadChildrenSynchronously(showHiddenFiles: Bool = SettingsManager.shared.showHiddenFiles) {
         guard isDirectory else { return }
         children = Self.scanImmediateChildren(at: path, showHiddenFiles: showHiddenFiles)
         isLoaded = true
         isLoading = false
+    }
+
+    public struct ScannedPDFEntry: Sendable {
+        public let path: String
+        public let mtime: UInt64
+        public let fileSize: UInt64
+        public let isPlaceholder: Bool
+    }
+
+    private struct DirIdentity: Hashable {
+        let dev: dev_t
+        let ino: ino_t
+    }
+
+    /// Recursively collects all PDF file entries in a workspace directory using POSIX `opendir`/`readdir`/`fstatat`
+    /// with `dev+ino` symlink cycle detection and depth/item caps.
+    public static func collectAllPDFEntries(
+        in rootPath: String,
+        showHiddenFiles: Bool = SettingsManager.shared.showHiddenFiles,
+        onlyLocallyAvailable: Bool = false,
+        maxItems: Int = maxTotalItems
+    ) -> [ScannedPDFEntry] {
+        var results: [ScannedPDFEntry] = []
+        results.reserveCapacity(min(maxItems, 256))
+        var visitedDirs: Set<DirIdentity> = []
+
+        func walk(_ currentDir: String, depth: Int) {
+            guard !Task.isCancelled, depth <= maxRecursionDepth, results.count < maxItems else { return }
+
+            var dirSt = stat()
+            guard stat(currentDir, &dirSt) == 0, (dirSt.st_mode & S_IFMT) == S_IFDIR else { return }
+            let identity = DirIdentity(dev: dirSt.st_dev, ino: dirSt.st_ino)
+            guard visitedDirs.insert(identity).inserted else { return }
+
+            guard let dir = opendir(currentDir) else { return }
+            defer { closedir(dir) }
+            let dfd = dirfd(dir)
+            let basePath = currentDir.hasSuffix("/") ? String(currentDir.dropLast()) : currentDir
+
+            var subdirs: [String] = []
+            // Track logical names in this directory to deduplicate `.file.pdf.icloud` vs `file.pdf`
+            var placeholderSet: Set<String> = []
+            var materializedSet: Set<String> = []
+            var localFiles: [(rawName: String, path: String, mtime: UInt64, size: UInt64, isPlaceholder: Bool)] = []
+
+            while let entry = readdir(dir) {
+                if Task.isCancelled { break }
+                let rawName = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
+                    ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
+                }
+                if rawName == "." || rawName == ".." { continue }
+
+                let isPlaceholder = isICloudPlaceholderName(rawName)
+                if !showHiddenFiles && rawName.hasPrefix(".") && !isPlaceholder { continue }
+
+                var st = stat()
+                let dtype = entry.pointee.d_type
+                let isDir: Bool
+                if dtype == DT_DIR {
+                    isDir = true
+                } else if dtype == DT_REG {
+                    guard isPDFOrPlaceholderName(rawName) else { continue }
+                    guard fstatat(dfd, rawName, &st, 0) == 0 else { continue }
+                    isDir = false
+                } else {
+                    guard fstatat(dfd, rawName, &st, 0) == 0 else { continue }
+                    isDir = (st.st_mode & S_IFMT) == S_IFDIR
+                    if !isDir && !isPDFOrPlaceholderName(rawName) { continue }
+                }
+
+                let fullPath = basePath + "/" + rawName
+                if isDir {
+                    subdirs.append(fullPath)
+                } else {
+                    if isPlaceholder {
+                        if onlyLocallyAvailable { continue }
+                        let logicalLower = String(rawName.dropFirst().dropLast(".icloud".count)).lowercased()
+                        placeholderSet.insert(logicalLower)
+                        localFiles.append((logicalLower, fullPath, 0, 0, true))
+                    } else {
+                        if fstatat(dfd, rawName, &st, 0) != 0 { continue }
+                        let mtimeSec = st.st_mtimespec.tv_sec
+                        let mtime = UInt64(bitPattern: Int64(mtimeSec))
+                        let size = UInt64(max(0, st.st_size))
+                        let lower = rawName.lowercased()
+                        materializedSet.insert(lower)
+                        localFiles.append((lower, fullPath, mtime, size, false))
+                    }
+                }
+            }
+
+            // Sort files deterministically & filter shadowed placeholders
+            localFiles.sort { $0.rawName < $1.rawName }
+            for item in localFiles {
+                if Task.isCancelled || results.count >= maxItems { break }
+                if item.isPlaceholder && materializedSet.contains(item.rawName) { continue }
+                if onlyLocallyAvailable {
+                    let st = SystemICloudProviderBackend.inspectSystemStatus(for: URL(fileURLWithPath: item.path)).status
+                    if !st.isReadyToOpen { continue }
+                }
+                results.append(ScannedPDFEntry(path: item.path, mtime: item.mtime, fileSize: item.size, isPlaceholder: item.isPlaceholder))
+            }
+
+            if !subdirs.isEmpty && results.count < maxItems {
+                subdirs.sort()
+                for sub in subdirs {
+                    if Task.isCancelled || results.count >= maxItems { break }
+                    walk(sub, depth: depth + 1)
+                }
+            }
+        }
+
+        walk(rootPath, depth: 0)
+        return results
     }
 
     /// Recursively collects all PDF file paths in a workspace directory with symlink cycle detection and depth/item caps.
@@ -555,30 +698,11 @@ public final class WorkspaceNode: NSObject {
         onlyLocallyAvailable: Bool = false,
         maxItems: Int = maxTotalItems
     ) -> [String] {
-        var results: [String] = []
-        var visitedDirs: Set<String> = []
-
-        func walk(_ currentDir: String, depth: Int) {
-            guard !Task.isCancelled, depth <= maxRecursionDepth, results.count < maxItems else { return }
-            let canon = UIConstants.canonicalPath(currentDir)
-            guard !canon.isEmpty, !visitedDirs.contains(canon) else { return }
-            visitedDirs.insert(canon)
-
-            let children = scanImmediateChildren(at: currentDir, showHiddenFiles: showHiddenFiles)
-            for child in children {
-                if Task.isCancelled || results.count >= maxItems { break }
-                if child.isDirectory {
-                    walk(child.path, depth: depth + 1)
-                } else {
-                    if onlyLocallyAvailable && !child.iCloudStatus.isReadyToOpen {
-                        continue
-                    }
-                    results.append(child.path)
-                }
-            }
-        }
-
-        walk(rootPath, depth: 0)
-        return results
+        collectAllPDFEntries(
+            in: rootPath,
+            showHiddenFiles: showHiddenFiles,
+            onlyLocallyAvailable: onlyLocallyAvailable,
+            maxItems: maxItems
+        ).map(\.path)
     }
 }

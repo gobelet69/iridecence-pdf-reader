@@ -125,7 +125,8 @@ struct ReaderOpenRequest {
             fileURL = local
             requiresConfirmation = true
         } else {
-            guard components.scheme == "iridescence-reader", components.host == "open",
+            guard components.scheme == "iridescence-reader" || components.scheme == "iridescence-reader-extreme",
+                  components.host == "open",
                   components.path.isEmpty || components.path == "/", components.fragment == nil,
                   let items = components.queryItems, items.count == 2,
                   let pathItem = items.first(where: { $0.name == "path" }), let path = pathItem.value,
@@ -249,6 +250,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var isNavigatingHistory = false
     private var pendingOpenURLs: [URL] = []
     private var pendingPDFSaves: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
 
     public override init() {
         super.init()
@@ -280,8 +282,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             }
         }
 
-        // Trigger automated Visual QA suites when environment variables are present
+        // Trigger automated Visual QA or launch benchmark suites when environment variables are present
         let env = ProcessInfo.processInfo.environment
+        if env["IRIDESCENCE_LAUNCH_BENCH_EXIT"] != nil {
+            DispatchQueue.main.async {
+                exit(0)
+            }
+            return
+        }
         if env["IRIDESCENCE_SWIFT_VISUAL_QA"] != nil {
             VisualQAHarness.runComplete22StateSwiftVisualQA(app: self)
         } else if env["IRIDESCENCE_QA_FIX_SUITE"] != nil {
@@ -590,6 +598,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         showHomeScreen(nil)
         WindowGeometry.sanitizeWindow(window, kind: .home)
         window.makeKeyAndOrderFront(nil)
+
+        if memoryPressureSource == nil {
+            let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+            source.setEventHandler { [weak self] in
+                guard let self else { return }
+                let evicted = self.tabManager.evictInactiveCleanDocuments(keepingActive: true)
+                self.pdfPageThumbnailController.clearCache()
+                OCRService.releaseScratchBuffer()
+                if evicted > 0 {
+                    AppLogger.shared.log(.pdf, "Memory pressure: evicted \(evicted) inactive clean tab document(s)")
+                }
+            }
+            source.resume()
+            memoryPressureSource = source
+        }
     }
 
     func configureCallbacks() {
@@ -1000,7 +1023,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func handleOpenURLs(_ urls: [URL]) {
         for url in urls {
-            if url.fragment != nil || url.scheme == "iridescence-reader" {
+            if url.fragment != nil || url.scheme == "iridescence-reader" || url.scheme == "iridescence-reader-extreme" {
                 guard let request = ReaderOpenRequest(url: url) else { continue }
                 if request.requiresConfirmation {
                     let alert = NSAlert()
@@ -1150,12 +1173,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let restoreTabs = SettingsManager.shared.documentTabsEnabled && SettingsManager.shared.restoreWorkspaceTabs
         let paths = restoreTabs ? session.paths : []
         if SettingsManager.shared.restoreWorkspaceDocument {
+            let activeNorm = session.active.map(UIConstants.canonicalPath)
             for path in paths {
                 guard tabManager.indexOfPath(path) == nil,
-                      FileManager.default.fileExists(atPath: path),
-                      let doc = PDFDocument(url: URL(fileURLWithPath: path)) else { continue }
-                _ = tabManager.addTab(path: path, title: URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent,
-                                      document: doc, mode: .workspace, workspaceRoot: url.path)
+                      FileManager.default.fileExists(atPath: path) else { continue }
+                let isLikelyActive = (activeNorm != nil && UIConstants.canonicalPath(path) == activeNorm)
+                // Only parse the active tab's PDFDocument eagerly; inactive restored tabs load lazily on switch.
+                if isLikelyActive {
+                    guard let doc = PDFDocument(url: URL(fileURLWithPath: path)) else { continue }
+                    _ = tabManager.addTab(path: path, title: UIConstants.fastFileStem(path),
+                                          document: doc, mode: .workspace, workspaceRoot: url.path)
+                } else {
+                    _ = tabManager.addTab(path: path, title: UIConstants.fastFileStem(path),
+                                          document: nil, mode: .workspace, workspaceRoot: url.path)
+                }
             }
             if let active = session.active, FileManager.default.fileExists(atPath: active) {
                 if let index = tabManager.indexOfPath(active) {
@@ -1317,10 +1348,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func switchToTab(at index: Int) {
         guard index >= 0, index < tabManager.tabCount else { return }
-        if let current = tabManager.activeTab, contentMode != .home, pdfView.document === current.document {
+        if let current = tabManager.activeTab, contentMode != .home,
+           current.hasLoadedDocument, pdfView.document === current.loadedDocument {
             saveCurrentTabViewportState(into: current)
         }
         tabManager.activeIndex = index
+        tabManager.markAccessed(at: index)
         displayActiveTab()
     }
 
@@ -1441,12 +1474,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         backHistory.removeAll()
         forwardHistory.removeAll()
 
-        pdfView.document = active.document
+        let doc = active.ensureDocumentLoaded() ?? active.document
+        pdfView.document = doc
         applyDefaultDisplayAndZoomSettings(to: pdfView)
 
         if restoreSavedPosition {
             restoreReadingPosition(for: active.path)
-        } else if let page = active.document.page(at: active.pageIndex) {
+        } else if let page = doc.page(at: active.pageIndex) {
             pdfView.go(to: page)
             if active.scaleFactor > 0.1 {
                 pdfView.scaleFactor = active.scaleFactor
@@ -1457,9 +1491,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         window.isDocumentEdited = active.isEdited
 
         workspaceController.markActiveDocument(atPath: active.mode == .workspace ? active.path : nil)
-        pdfOutlineController.loadOutline(from: active.document)
+        pdfOutlineController.loadOutline(from: doc)
         bookmarksInspectorController.reload(forPath: active.path)
-        pdfPageThumbnailController.reload(for: active.document, documentPath: active.path)
+        pdfPageThumbnailController.reload(for: doc, documentPath: active.path)
         updateRightSidebarVisibility(forSegment: inspectorModeIndex)
         updateTabBarVisibility()
         updateWindowTitleAndToolbar()

@@ -69,6 +69,21 @@ public final class OCRService: NSObject {
         super.init()
     }
 
+    nonisolated private static let bufferLock = NSLock()
+    nonisolated(unsafe) private static var pooledBuffer: UnsafeMutableRawPointer?
+    nonisolated(unsafe) private static var pooledCapacity: Int = 0
+    nonisolated private static let sharedColorSpace = CGColorSpaceCreateDeviceRGB()
+
+    nonisolated public static func releaseScratchBuffer() {
+        bufferLock.lock()
+        if let ptr = pooledBuffer {
+            free(ptr)
+            pooledBuffer = nil
+            pooledCapacity = 0
+        }
+        bufferLock.unlock()
+    }
+
     /// Rasterizes a `PDFPage` at 2x resolution and runs `VNRecognizeTextRequest`.
     nonisolated public static func recognizeText(
         on page: PDFPage,
@@ -80,65 +95,100 @@ public final class OCRService: NSObject {
             throw OCRError.cancelled
         }
 
-        let bounds = page.bounds(for: .mediaBox)
-        let scale: CGFloat = recognitionLevel == .fast ? 1.25 : 2.0
-        let width = max(1, Int((bounds.width * scale).rounded()))
-        let height = max(1, Int((bounds.height * scale).rounded()))
+        return try autoreleasepool {
+            let bounds = page.bounds(for: .mediaBox)
+            let scale: CGFloat = recognitionLevel == .fast ? 1.25 : 2.0
+            let width = max(1, Int((bounds.width * scale).rounded()))
+            let height = max(1, Int((bounds.height * scale).rounded()))
+            let bytesPerRow = ((width * 4) + 63) & ~63
+            let requiredBytes = bytesPerRow * height
 
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            throw OCRError.renderFailed
-        }
-
-        ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0))
-        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        ctx.saveGState()
-        ctx.scaleBy(x: scale, y: scale)
-        page.draw(with: .mediaBox, to: ctx)
-        ctx.restoreGState()
-
-        guard let cgImage = ctx.makeImage() else {
-            throw OCRError.renderFailed
-        }
-
-        if token.isCancelled {
-            throw OCRError.cancelled
-        }
-
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = recognitionLevel
-        request.usesLanguageCorrection = (recognitionLevel == .accurate)
-
-        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-        do {
-            try handler.perform([request])
-        } catch {
-            throw OCRError.visionFailed(error.localizedDescription)
-        }
-
-        if token.isCancelled {
-            throw OCRError.cancelled
-        }
-
-        let observations = request.results ?? []
-        var lines: [String] = []
-        lines.reserveCapacity(observations.count)
-        for obs in observations {
-            if let candidate = obs.topCandidates(1).first {
-                lines.append(candidate.string)
+            bufferLock.lock()
+            var scratchPtr: UnsafeMutableRawPointer?
+            if pooledCapacity >= requiredBytes, let existing = pooledBuffer {
+                scratchPtr = existing
+                pooledBuffer = nil
+                pooledCapacity = 0
             }
-        }
+            bufferLock.unlock()
 
-        let fullText = lines.joined(separator: "\n")
-        return OCRPageResult(pageIndex: pageIndex, text: fullText)
+            var ownedCapacity = requiredBytes
+            if scratchPtr == nil {
+                scratchPtr = malloc(requiredBytes)
+                ownedCapacity = requiredBytes
+            } else {
+                ownedCapacity = requiredBytes
+            }
+            guard let pixelPtr = scratchPtr else {
+                throw OCRError.renderFailed
+            }
+            defer {
+                bufferLock.lock()
+                if pooledCapacity < ownedCapacity {
+                    if let old = pooledBuffer { free(old) }
+                    pooledBuffer = pixelPtr
+                    pooledCapacity = ownedCapacity
+                } else {
+                    free(pixelPtr)
+                }
+                bufferLock.unlock()
+            }
+
+            let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            guard let ctx = CGContext(
+                data: pixelPtr,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: sharedColorSpace,
+                bitmapInfo: bitmapInfo
+            ) else {
+                throw OCRError.renderFailed
+            }
+
+            ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.saveGState()
+            ctx.scaleBy(x: scale, y: scale)
+            page.draw(with: .mediaBox, to: ctx)
+            ctx.restoreGState()
+
+            guard let cgImage = ctx.makeImage() else {
+                throw OCRError.renderFailed
+            }
+
+            if token.isCancelled {
+                throw OCRError.cancelled
+            }
+
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = recognitionLevel
+            request.usesLanguageCorrection = (recognitionLevel == .accurate)
+
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            do {
+                try handler.perform([request])
+            } catch {
+                throw OCRError.visionFailed(error.localizedDescription)
+            }
+
+            if token.isCancelled {
+                throw OCRError.cancelled
+            }
+
+            let observations = request.results ?? []
+            var lines: [String] = []
+            lines.reserveCapacity(observations.count)
+            for obs in observations {
+                if let candidate = obs.topCandidates(1).first {
+                    lines.append(candidate.string)
+                }
+            }
+
+            let fullText = lines.joined(separator: "\n")
+            return OCRPageResult(pageIndex: pageIndex, text: fullText)
+        }
     }
 
     // MARK: - Running HUD & Result Panel UI

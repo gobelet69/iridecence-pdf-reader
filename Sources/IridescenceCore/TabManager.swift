@@ -33,7 +33,7 @@ public struct ClosedTabInfo: Sendable, Equatable {
 public final class TabSession {
     public var path: String
     public var title: String
-    public var document: PDFDocument
+    private var _document: PDFDocument?
     public var pageIndex: Int
     public var scaleFactor: CGFloat
     public var isEdited: Bool
@@ -42,11 +42,40 @@ public final class TabSession {
     public var lastKnownMtime: UInt64?
     var fileRevision: PDFFileRevision?
     var editGeneration = 0
+    var lastAccessedAt: UInt64 = 0
+
+    public var hasLoadedDocument: Bool { _document != nil }
+    var loadedDocument: PDFDocument? { _document }
+
+    public var document: PDFDocument {
+        get { ensureDocumentLoaded() ?? PDFDocument() }
+        set { _document = newValue }
+    }
+
+    @discardableResult
+    public func ensureDocumentLoaded() -> PDFDocument? {
+        if let _document { return _document }
+        guard !path.isEmpty, let reloaded = PDFDocument(url: URL(fileURLWithPath: path)) else { return nil }
+        _document = reloaded
+        if lastKnownMtime == nil {
+            lastKnownMtime = TabManager.fileMtime(forPath: path)
+        }
+        if fileRevision == nil {
+            fileRevision = PDFFileRevision.read(at: URL(fileURLWithPath: path).resolvingSymlinksInPath())
+        }
+        return reloaded
+    }
+
+    public func evictDocumentIfClean() -> Bool {
+        guard !isEdited, !path.isEmpty, _document != nil else { return false }
+        _document = nil
+        return true
+    }
 
     public init(
         path: String,
         title: String,
-        document: PDFDocument,
+        document: PDFDocument?,
         pageIndex: Int = 0,
         scaleFactor: CGFloat = 1.0,
         isEdited: Bool = false,
@@ -56,14 +85,14 @@ public final class TabSession {
     ) {
         self.path = path
         self.title = title
-        self.document = document
+        self._document = document
         self.pageIndex = pageIndex
         self.scaleFactor = scaleFactor
         self.isEdited = isEdited
         self.mode = mode
         self.workspaceRoot = workspaceRoot
         self.lastKnownMtime = lastKnownMtime
-        self.fileRevision = PDFFileRevision.read(at: URL(fileURLWithPath: path).resolvingSymlinksInPath())
+        self.fileRevision = document != nil ? PDFFileRevision.read(at: URL(fileURLWithPath: path).resolvingSymlinksInPath()) : nil
     }
 }
 
@@ -73,8 +102,11 @@ public final class TabManager {
     public private(set) var tabs: [TabSession] = []
     public var activeIndex: Int = 0
     public private(set) var closedTabs: [ClosedTabInfo] = []
+    private var accessCounter: UInt64 = 0
 
     public static let maxClosedTabs: Int = 25
+    /// Adaptive resident PDFDocument budget for 8 GB Apple Silicon unified memory (full eviction under memory pressure).
+    public static let maxResidentCleanDocuments: Int = ProcessInfo.processInfo.physicalMemory <= 9_000_000_000 ? 6 : 10
 
     public init() {}
 
@@ -93,19 +125,53 @@ public final class TabManager {
         return tabs.firstIndex { UIConstants.canonicalPath($0.path) == target }
     }
 
+    public func markAccessed(at index: Int) {
+        guard tabs.indices.contains(index) else { return }
+        accessCounter &+= 1
+        tabs[index].lastAccessedAt = accessCounter
+        enforceResidentDocumentBudget()
+    }
+
+    @discardableResult
+    public func evictInactiveCleanDocuments(keepingActive: Bool = true) -> Int {
+        var evicted = 0
+        for (i, tab) in tabs.enumerated() {
+            if keepingActive && i == activeIndex { continue }
+            if tab.evictDocumentIfClean() {
+                evicted += 1
+            }
+        }
+        return evicted
+    }
+
+    private func enforceResidentDocumentBudget() {
+        let loadedClean = tabs.enumerated().filter { idx, tab in
+            idx != activeIndex && !tab.isEdited && tab.hasLoadedDocument && !tab.path.isEmpty
+        }
+        let maxInactive = max(0, Self.maxResidentCleanDocuments - 1)
+        if loadedClean.count > maxInactive {
+            let sorted = loadedClean.sorted { $0.element.lastAccessedAt < $1.element.lastAccessedAt }
+            for i in 0..<(loadedClean.count - maxInactive) {
+                _ = sorted[i].element.evictDocumentIfClean()
+            }
+        }
+    }
+
     @discardableResult
     public func addTab(
         path: String,
         title: String,
-        document: PDFDocument,
+        document: PDFDocument?,
         mode: AppContentMode,
         workspaceRoot: String? = nil
     ) -> Int {
         if let existing = indexOfPath(path) {
             activeIndex = existing
+            markAccessed(at: existing)
             return existing
         }
-        let mtime = Self.fileMtime(forPath: path)
+        let mtime = document != nil ? Self.fileMtime(forPath: path) : nil
+        accessCounter &+= 1
         let session = TabSession(
             path: path,
             title: title,
@@ -117,8 +183,10 @@ public final class TabManager {
             workspaceRoot: workspaceRoot,
             lastKnownMtime: mtime
         )
+        session.lastAccessedAt = accessCounter
         tabs.append(session)
         activeIndex = tabs.count - 1
+        enforceResidentDocumentBudget()
         return activeIndex
     }
 
@@ -184,11 +252,9 @@ public final class TabManager {
     }
 
     public static func fileMtime(forPath path: String) -> UInt64? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-              let date = attrs[.modificationDate] as? Date else {
-            return nil
-        }
-        return UInt64(max(0, date.timeIntervalSince1970))
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return UInt64(max(0, st.st_mtimespec.tv_sec))
     }
 }
 
@@ -270,16 +336,28 @@ public final class TabBarView: NSView {
         ])
     }
 
+    private var needsFullRebuild: Bool = true
+
     public func rebuild(from manager: TabManager) {
         self.manager = manager
-        visibleCapacity = max(1, min(Self.maxVisiblePills, Int((bounds.width - 116) / 176)))
+        let newCapacity = max(1, min(Self.maxVisiblePills, Int((bounds.width - 116) / 176)))
+        let tabs = manager.tabs
+        let newSnapshot = tabs.map { ($0.title, $0.path, $0.isEdited) }
+        if !needsFullRebuild &&
+            newCapacity == visibleCapacity &&
+            currentActiveIndex == manager.activeIndex &&
+            currentTabsSnapshot.count == newSnapshot.count &&
+            zip(currentTabsSnapshot, newSnapshot).allSatisfy({ $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 }) {
+            return
+        }
+        needsFullRebuild = false
+        visibleCapacity = newCapacity
         for sub in stackView.arrangedSubviews {
             stackView.removeArrangedSubview(sub)
             sub.removeFromSuperview()
         }
 
-        let tabs = manager.tabs
-        currentTabsSnapshot = tabs.map { ($0.title, $0.path, $0.isEdited) }
+        currentTabsSnapshot = newSnapshot
         currentActiveIndex = manager.activeIndex
 
         guard !tabs.isEmpty else { return }

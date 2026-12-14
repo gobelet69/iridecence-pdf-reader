@@ -86,6 +86,71 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     private var queryGeneration = UUID()
     private var queryTask: Task<Void, Never>?
 
+    private struct PreindexedPaletteFile: Sendable {
+        let path: String
+        let canonPath: String
+        let title: String
+        let lowerTitleUTF8: [UInt8]
+        let titleIsASCII: Bool
+        let subtitle: String
+    }
+
+    private final class PaletteFileIndexCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cachedRawFiles: [String] = []
+        private var cachedEntries: [PreindexedPaletteFile] = []
+
+        func entries(for rawFiles: [String]) -> [PreindexedPaletteFile] {
+            lock.lock()
+            if rawFiles.count == cachedRawFiles.count &&
+                rawFiles.first == cachedRawFiles.first &&
+                rawFiles.last == cachedRawFiles.last {
+                let res = cachedEntries
+                lock.unlock()
+                return res
+            }
+            lock.unlock()
+
+            var seen = Set<String>()
+            seen.reserveCapacity(rawFiles.count)
+            var out: [PreindexedPaletteFile] = []
+            out.reserveCapacity(rawFiles.count)
+            for path in rawFiles {
+                let canon = UIConstants.fastStandardizedLogicalPath(path)
+                guard seen.insert(canon).inserted else { continue }
+                let title = UIConstants.fastFileStem(path)
+                var ascii = true
+                var lowerBytes: [UInt8] = []
+                lowerBytes.reserveCapacity(title.utf8.count)
+                for b in title.utf8 {
+                    if b >= 0x80 { ascii = false; break }
+                    lowerBytes.append((b >= 65 && b <= 90) ? (b | 32) : b)
+                }
+                out.append(PreindexedPaletteFile(
+                    path: path,
+                    canonPath: canon,
+                    title: title,
+                    lowerTitleUTF8: lowerBytes,
+                    titleIsASCII: ascii,
+                    subtitle: CommandPaletteController.formatPathSubtitle(path)
+                ))
+            }
+
+            lock.lock()
+            cachedRawFiles = rawFiles
+            cachedEntries = out
+            lock.unlock()
+            return out
+        }
+    }
+
+    private let fileIndexCache = PaletteFileIndexCache()
+    nonisolated private static let cachedHomePath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    private static var maskImageCache: [String: NSImage] = [:]
+    private static let cellReuseID = NSUserInterfaceItemIdentifier("PaletteResultCell")
+    private static let rowReuseID = NSUserInterfaceItemIdentifier("PaletteRowView")
+    private static var iconCache: [String: NSImage] = [:]
+
     public override init() {
         self.panel = FloatingPalettePanel()
         self.effectView = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: UIConstants.paletteWidth, height: UIConstants.paletteCollapsedHeight))
@@ -305,8 +370,16 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         let newOriginY = topEdge - newHeight
         let targetRect = NSRect(x: currentFrame.origin.x, y: newOriginY.rounded(), width: UIConstants.paletteWidth, height: newHeight.rounded())
         let clamped = WindowGeometry.sanitizeRect(targetRect, for: .palette, in: WindowGeometry.activeVisibleFrame(for: panel))
-        panel.setFrame(clamped, display: true)
-        effectView.maskImage = Self.roundedMaskImage(size: clamped.size, radius: UIConstants.radiusPanel)
+        if panel.frame != clamped {
+            panel.setFrame(clamped, display: true)
+        }
+        let maskKey = "\(Int(clamped.size.width))x\(Int(clamped.size.height))"
+        if let cachedMask = Self.maskImageCache[maskKey] {
+            if effectView.maskImage !== cachedMask { effectView.maskImage = cachedMask }
+        } else if let mask = Self.roundedMaskImage(size: clamped.size, radius: UIConstants.radiusPanel) {
+            Self.maskImageCache[maskKey] = mask
+            effectView.maskImage = mask
+        }
     }
 
     private static func roundedMaskImage(size: NSSize, radius: CGFloat) -> NSImage? {
@@ -355,18 +428,89 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     }
 
     nonisolated public static func formatPathSubtitle(_ fullPath: String) -> String {
-        var display = fullPath
-        if display.hasPrefix("/private/tmp") {
-            display = String(display.dropFirst("/private".count))
-        } else if display.hasPrefix("/private/var") {
-            display = String(display.dropFirst("/private".count))
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var display = UIConstants.stripPrivatePrefix(fullPath)
+        let home = cachedHomePath
         if display.hasPrefix(home) {
             display = "~" + String(display.dropFirst(home.count))
         }
+        if let lastSlash = display.utf8.lastIndex(of: UInt8(ascii: "/")), lastSlash != display.startIndex {
+            return String(display[..<lastSlash])
+        }
         let parent = (display as NSString).deletingLastPathComponent
         return parent.isEmpty ? display : parent
+    }
+
+    nonisolated private static func scoreASCIIBytes(candidateLower: [UInt8], queryLower: [UInt8]) -> Int? {
+        let qLen = queryLower.count
+        if qLen == 0 { return 10 }
+        let cLen = candidateLower.count
+        let clampedLen = min(cLen, 100)
+        if cLen == qLen && candidateLower == queryLower { return 1000 }
+        if cLen >= qLen && candidateLower.starts(with: queryLower) { return 800 - clampedLen }
+
+        // Word-boundary (" ", "_", "-") + substring check in one pass
+        if cLen >= qLen {
+            var foundSub = false
+            let limit = cLen - qLen
+            let first = queryLower[0]
+            var i = 0
+            while i <= limit {
+                if candidateLower[i] == first {
+                    var match = true
+                    var j = 1
+                    while j < qLen {
+                        if candidateLower[i + j] != queryLower[j] { match = false; break }
+                        j += 1
+                    }
+                    if match {
+                        if i > 0 {
+                            let prev = candidateLower[i - 1]
+                            if prev == 32 || prev == 95 || prev == 45 {
+                                return 650 - clampedLen
+                            }
+                        }
+                        foundSub = true
+                    }
+                }
+                i += 1
+            }
+            if foundSub { return 500 - clampedLen }
+        }
+
+        // Subsequence fuzzy match
+        var qIdx = 0
+        var cIdx = 0
+        while qIdx < qLen && cIdx < cLen {
+            if queryLower[qIdx] == candidateLower[cIdx] {
+                qIdx += 1
+            }
+            cIdx += 1
+        }
+        if qIdx == qLen && qLen >= 2 {
+            return 200 + qLen * 10 - clampedLen
+        }
+        return nil
+    }
+
+    private func ensurePreindexedFiles(rawFiles: [String]) -> [PreindexedPaletteFile] {
+        fileIndexCache.entries(for: rawFiles)
+    }
+
+    nonisolated private static func topKInsert(_ item: PaletteItem, into top: inout [PaletteItem], k: Int = 50) {
+        if top.count < k {
+            top.append(item)
+            if top.count == k {
+                top.sort { $0.score > $1.score }
+            }
+            return
+        }
+        guard item.score > top[k - 1].score else { return }
+        var pos = k - 1
+        while pos > 0 && item.score > top[pos - 1].score {
+            pos -= 1
+        }
+        top.insert(item, at: pos)
+        top.removeLast()
     }
 
     public func updateSearch(_ rawInput: String) {
@@ -548,40 +692,48 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
                 ))
             }
 
-            var seenPaths: Set<String> = []
             let allFiles = (workspaceFilesProvider?() ?? []) + (recentFilesProvider?() ?? [])
-            for path in allFiles {
-                let canon = UIConstants.canonicalPath(path)
-                guard !seenPaths.contains(canon) else { continue }
-                seenPaths.insert(canon)
+            let preindexed = ensurePreindexedFiles(rawFiles: allFiles)
+            var qLowerBytes: [UInt8] = []
+            var qIsASCII = true
+            for b in trimmed.utf8 {
+                if b >= 0x80 { qIsASCII = false; break }
+                qLowerBytes.append((b >= 65 && b <= 90) ? (b | 32) : b)
+            }
 
-                let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
-                if let score = Self.scoreQueryMatch(candidate: name, query: trimmed) {
-                    built.append(PaletteItem(
-                        title: name,
-                        subtitle: Self.formatPathSubtitle(path),
+            var topMatches = built
+            for entry in preindexed {
+                let scoreOpt: Int? = (qIsASCII && entry.titleIsASCII)
+                    ? Self.scoreASCIIBytes(candidateLower: entry.lowerTitleUTF8, queryLower: qLowerBytes)
+                    : Self.scoreQueryMatch(candidate: entry.title, query: trimmed)
+                if let score = scoreOpt {
+                    let candidateItem = PaletteItem(
+                        title: entry.title,
+                        subtitle: entry.subtitle,
                         badge: "PDF",
                         iconName: "doc.richtext",
-                        action: .openFile(path),
+                        action: .openFile(entry.path),
                         score: score
-                    ))
+                    )
+                    Self.topKInsert(candidateItem, into: &topMatches, k: 50)
                 }
             }
 
             for cmd in Self.allBuiltInCommands() {
                 if let score = Self.scoreQueryMatch(candidate: cmd.title, query: trimmed) {
-                    built.append(PaletteItem(
+                    let cmdItem = PaletteItem(
                         title: cmd.title,
                         subtitle: cmd.subtitle,
                         badge: cmd.shortcut,
                         iconName: cmd.icon,
                         action: .executeCommand(cmd.commandId),
                         score: score - 40
-                    ))
+                    )
+                    Self.topKInsert(cmdItem, into: &topMatches, k: 50)
                 }
             }
-
-            built.sort { $0.score > $1.score }
+            topMatches.sort { $0.score > $1.score }
+            built = topMatches
         }
 
         items = Array(built.prefix(50))
@@ -635,11 +787,23 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         items.count
     }
 
+    private static func cachedSymbol(named name: String) -> NSImage? {
+        if let cached = iconCache[name] { return cached }
+        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        img.isTemplate = true
+        iconCache[name] = img
+        return img
+    }
+
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        let rowView = GlassTableRowView()
-        if row == hoverCoordinator.currentRow {
-            rowView.isHovered = true
+        let rowView: GlassTableRowView
+        if let reused = tableView.makeView(withIdentifier: Self.rowReuseID, owner: self) as? GlassTableRowView {
+            rowView = reused
+        } else {
+            rowView = GlassTableRowView()
+            rowView.identifier = Self.rowReuseID
         }
+        rowView.isHovered = (row == hoverCoordinator.currentRow)
         return rowView
     }
 
@@ -647,60 +811,17 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         guard row >= 0, row < items.count else { return nil }
         let item = items[row]
 
-        let cell = NSView(frame: NSRect(x: 0, y: 0, width: UIConstants.paletteWidth - 20.0, height: UIConstants.rowHeightPalette))
-
-        let iconView = NSImageView()
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        if let img = NSImage(systemSymbolName: item.iconName, accessibilityDescription: nil) {
-            img.isTemplate = true
-            iconView.image = img
-            iconView.contentTintColor = .secondaryLabelColor
+        let cell: PaletteResultCellView
+        if let reused = tableView.makeView(withIdentifier: Self.cellReuseID, owner: self) as? PaletteResultCellView {
+            cell = reused
+        } else {
+            cell = PaletteResultCellView(frame: NSRect(x: 0, y: 0, width: UIConstants.paletteWidth - 20.0, height: UIConstants.rowHeightPalette))
+            cell.identifier = Self.cellReuseID
         }
-
-        let titleField = NSTextField(labelWithString: item.title)
-        titleField.font = .systemFont(ofSize: 13.0, weight: .medium)
-        titleField.textColor = .labelColor
-        titleField.lineBreakMode = .byTruncatingTail
-        titleField.maximumNumberOfLines = 1
-        titleField.usesSingleLineMode = true
-        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleField.translatesAutoresizingMaskIntoConstraints = false
-
-        let subtitleField = NSTextField(labelWithString: item.subtitle)
-        subtitleField.font = .systemFont(ofSize: 11.0, weight: .regular)
-        subtitleField.textColor = .secondaryLabelColor
-        subtitleField.lineBreakMode = .byTruncatingMiddle
-        subtitleField.maximumNumberOfLines = 1
-        subtitleField.usesSingleLineMode = true
-        subtitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        subtitleField.translatesAutoresizingMaskIntoConstraints = false
-
-        let badgeField = MetadataBadge(text: item.badge, style: .neutral)
-        badgeField.isHidden = item.badge.isEmpty
-
-        cell.addSubview(iconView)
-        cell.addSubview(titleField)
-        cell.addSubview(subtitleField)
-        cell.addSubview(badgeField)
-
-        NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 12.0),
-            iconView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 18.0),
-            iconView.heightAnchor.constraint(equalToConstant: 18.0),
-
-            titleField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10.0),
-            titleField.topAnchor.constraint(equalTo: cell.topAnchor, constant: 3.0),
-            titleField.trailingAnchor.constraint(lessThanOrEqualTo: badgeField.leadingAnchor, constant: -10.0),
-
-            subtitleField.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
-            subtitleField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 1.0),
-            subtitleField.trailingAnchor.constraint(lessThanOrEqualTo: badgeField.leadingAnchor, constant: -10.0),
-
-            badgeField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -14.0),
-            badgeField.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
-        ])
-
+        cell.iconView.image = Self.cachedSymbol(named: item.iconName)
+        cell.titleField.stringValue = item.title
+        cell.subtitleField.stringValue = item.subtitle
+        cell.badgeField.stringValue = item.badge
         return cell
     }
 
@@ -738,31 +859,43 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
             return
         }
         modePillBadge.stringValue = "SEARCH"
-        items = []
-        tableView.reloadData()
-        let files = (workspaceFilesProvider?() ?? []) + (recentFilesProvider?() ?? [])
+        if !items.isEmpty {
+            items = []
+            tableView.reloadData()
+        }
+        let rawFiles = (workspaceFilesProvider?() ?? []) + (recentFilesProvider?() ?? [])
+        let cache = fileIndexCache
         let commands = Self.allBuiltInCommands().map { PaletteItem(title: $0.title, subtitle: $0.subtitle, badge: $0.shortcut, iconName: $0.icon, action: .executeCommand($0.commandId)) }
         queryTask = Task.detached(priority: .userInitiated) { [weak self] in
-            var built: [PaletteItem] = []
+            let preindexed = cache.entries(for: rawFiles)
+            var topMatches: [PaletteItem] = []
             if let number = Int(query), number >= 1 {
-                built.append(PaletteItem(title: "Go to Page \(number)", subtitle: "Jump directly to page \(number)", badge: "p.\(number)", iconName: "arrow.right.doc.on.clipboard", action: .goToPage(number), score: 950))
+                topMatches.append(PaletteItem(title: "Go to Page \(number)", subtitle: "Jump directly to page \(number)", badge: "p.\(number)", iconName: "arrow.right.doc.on.clipboard", action: .goToPage(number), score: 950))
             }
-            var seen = Set<String>()
-            for path in files {
+            var qLowerBytes: [UInt8] = []
+            var qIsASCII = true
+            for b in query.utf8 {
+                if b >= 0x80 { qIsASCII = false; break }
+                qLowerBytes.append((b >= 65 && b <= 90) ? (b | 32) : b)
+            }
+            for entry in preindexed {
                 if Task.isCancelled { return }
-                guard seen.insert(UIConstants.canonicalPath(path)).inserted else { continue }
-                let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
-                if let score = Self.scoreQueryMatch(candidate: name, query: query) {
-                    built.append(PaletteItem(title: name, subtitle: Self.formatPathSubtitle(path), badge: "PDF", action: .openFile(path), score: score))
+                let scoreOpt: Int? = (qIsASCII && entry.titleIsASCII)
+                    ? Self.scoreASCIIBytes(candidateLower: entry.lowerTitleUTF8, queryLower: qLowerBytes)
+                    : Self.scoreQueryMatch(candidate: entry.title, query: query)
+                if let score = scoreOpt {
+                    let candidateItem = PaletteItem(title: entry.title, subtitle: entry.subtitle, badge: "PDF", iconName: "doc.richtext", action: .openFile(entry.path), score: score)
+                    Self.topKInsert(candidateItem, into: &topMatches, k: 50)
                 }
             }
             for command in commands {
                 if let score = Self.scoreQueryMatch(candidate: command.title, query: query) {
-                    built.append(PaletteItem(title: command.title, subtitle: command.subtitle, badge: command.badge, iconName: command.iconName, action: command.action, score: score - 40))
+                    let cmdItem = PaletteItem(title: command.title, subtitle: command.subtitle, badge: command.badge, iconName: command.iconName, action: command.action, score: score - 40)
+                    Self.topKInsert(cmdItem, into: &topMatches, k: 50)
                 }
             }
-            built.sort { $0.score > $1.score }
-            let matches = Array(built.prefix(50))
+            topMatches.sort { $0.score > $1.score }
+            let matches = Array(topMatches.prefix(50))
             await MainActor.run {
                 guard let self, self.queryGeneration == generation else { return }
                 self.items = matches
@@ -843,5 +976,67 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
 
     @objc public func mouseExited(with event: NSEvent) {
         hoverCoordinator.clear(in: tableView)
+    }
+}
+
+@MainActor
+private final class PaletteResultCellView: NSView {
+    let iconView = NSImageView()
+    let titleField = NSTextField(labelWithString: "")
+    let subtitleField = NSTextField(labelWithString: "")
+    let badgeField = MetadataBadge(text: "", style: .neutral)
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setup()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setup() {
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.contentTintColor = .secondaryLabelColor
+
+        titleField.font = .systemFont(ofSize: 13.0, weight: .medium)
+        titleField.textColor = .labelColor
+        titleField.lineBreakMode = .byTruncatingTail
+        titleField.maximumNumberOfLines = 1
+        titleField.usesSingleLineMode = true
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleField.translatesAutoresizingMaskIntoConstraints = false
+
+        subtitleField.font = .systemFont(ofSize: 11.0, weight: .regular)
+        subtitleField.textColor = .secondaryLabelColor
+        subtitleField.lineBreakMode = .byTruncatingMiddle
+        subtitleField.maximumNumberOfLines = 1
+        subtitleField.usesSingleLineMode = true
+        subtitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleField.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(iconView)
+        addSubview(titleField)
+        addSubview(subtitleField)
+        addSubview(badgeField)
+
+        NSLayoutConstraint.activate([
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12.0),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 18.0),
+            iconView.heightAnchor.constraint(equalToConstant: 18.0),
+
+            titleField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10.0),
+            titleField.topAnchor.constraint(equalTo: topAnchor, constant: 3.0),
+            titleField.trailingAnchor.constraint(lessThanOrEqualTo: badgeField.leadingAnchor, constant: -10.0),
+
+            subtitleField.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
+            subtitleField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 1.0),
+            subtitleField.trailingAnchor.constraint(lessThanOrEqualTo: badgeField.leadingAnchor, constant: -10.0),
+
+            badgeField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14.0),
+            badgeField.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
     }
 }

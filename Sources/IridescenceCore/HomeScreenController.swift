@@ -222,6 +222,19 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
     private let sidebarHover = HoverCoordinator()
     private let tableHover = HoverCoordinator()
     private var filterText: String = ""
+    private var cachedCategoryEntries: [HomeDocumentEntry] = []
+    private var cachedFavoriteEntries: [HomeDocumentEntry] = []
+    private static let rowReuseID = NSUserInterfaceItemIdentifier("HomeDocRowView")
+    private static let docCellReuseID = NSUserInterfaceItemIdentifier("HomeDocCellView")
+    private static var symbolCache: [String: NSImage] = [:]
+
+    private static func cachedSymbol(_ name: String) -> NSImage? {
+        if let cached = symbolCache[name] { return cached }
+        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        img.isTemplate = true
+        symbolCache[name] = img
+        return img
+    }
 
     public override init() {
         self.splitViewController = NSSplitViewController()
@@ -561,9 +574,9 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             let cloudStatus = ICloudDownloadManager.shared.effectiveStatus(for: rawURL)
 
             var sizeDesc = ""
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: logicalURL.path),
-               let bytes = attrs[.size] as? UInt64 {
-                sizeDesc = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+            var st = stat()
+            if stat(logicalURL.path, &st) == 0 {
+                sizeDesc = ByteCountFormatter.string(fromByteCount: Int64(max(0, st.st_size)), countStyle: .file)
             }
 
             let folderSubtitle = CommandPaletteController.formatPathSubtitle(logicalURL.path)
@@ -616,15 +629,9 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             )
         }
 
-        let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        func matchesQuery(_ entry: HomeDocumentEntry) -> Bool {
-            query.isEmpty || entry.title.localizedCaseInsensitiveContains(query)
-                || entry.subtitle.localizedCaseInsensitiveContains(query)
-        }
-        let favoriteEntries = activeCategory == .home || activeCategory == .favorites
-            ? favorites.map { $0.isWorkspace ? makeWorkspaceEntry($0.path) : makeFileEntry($0.path) }.filter(matchesQuery)
+        let favoriteEntriesAll = (activeCategory == .home || activeCategory == .favorites)
+            ? favorites.map { $0.isWorkspace ? makeWorkspaceEntry($0.path) : makeFileEntry($0.path) }
             : []
-        updateFavoritePreview(favoriteEntries)
 
         switch activeCategory {
         case .home:
@@ -646,7 +653,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             entries = recentFiles.map(makeFileEntry)
 
         case .favorites:
-            entries = favoriteEntries
+            entries = favoriteEntriesAll
 
         case .localFiles:
             entries = recentFiles.filter { !$0.contains("Mobile Documents") && !$0.contains("iCloud") }.map(makeFileEntry)
@@ -661,13 +668,31 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             break
         }
 
-        displayedEntries = entries.filter(matchesQuery)
+        cachedCategoryEntries = entries
+        cachedFavoriteEntries = favoriteEntriesAll
+        applyFilterToCachedEntries()
+    }
+
+    private func applyFilterToCachedEntries() {
+        let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        func matchesQuery(_ entry: HomeDocumentEntry) -> Bool {
+            query.isEmpty || entry.title.localizedCaseInsensitiveContains(query)
+                || entry.subtitle.localizedCaseInsensitiveContains(query)
+        }
+
+        let filteredFavs = (activeCategory == .home || activeCategory == .favorites)
+            ? cachedFavoriteEntries.filter(matchesQuery)
+            : []
+        updateFavoritePreview(filteredFavs)
+
+        displayedEntries = query.isEmpty ? cachedCategoryEntries : cachedCategoryEntries.filter(matchesQuery)
         documentTableView.reloadData()
 
         let isEmpty = displayedEntries.isEmpty
         documentScrollView.isHidden = isEmpty
         emptyStateView.isHidden = !isEmpty
         if isEmpty {
+            let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
             switch activeCategory {
             case .favorites:
                 emptyStateView.updateContent(
@@ -809,10 +834,14 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
     }
 
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        let rowView = GlassTableRowView()
-        if row == tableHover.currentRow {
-            rowView.isHovered = true
+        let rowView: GlassTableRowView
+        if let reused = tableView.makeView(withIdentifier: Self.rowReuseID, owner: self) as? GlassTableRowView {
+            rowView = reused
+        } else {
+            rowView = GlassTableRowView()
+            rowView.identifier = Self.rowReuseID
         }
+        rowView.isHovered = (row == tableHover.currentRow)
         return rowView
     }
 
@@ -820,96 +849,41 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         guard row >= 0, row < displayedEntries.count else { return nil }
         let entry = displayedEntries[row]
 
-        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 52))
+        let cell: HomeDocumentCellView
+        if let reused = tableView.makeView(withIdentifier: Self.docCellReuseID, owner: self) as? HomeDocumentCellView {
+            cell = reused
+        } else {
+            cell = HomeDocumentCellView(frame: NSRect(x: 0, y: 0, width: 640, height: 52))
+            cell.identifier = Self.docCellReuseID
+            cell.favBtn.target = self
+            cell.favBtn.action = #selector(toggleFavoriteClicked(_:))
+        }
 
-        let iconBadge = HomeRowIconBadgeView(frame: NSRect(x: 0, y: 0, width: 32, height: 32))
         let sym: String
-        let tint: NSColor
         if entry.isWorkspaceFolder {
             sym = "folder"
-            tint = NSColor.secondaryLabelColor
         } else if !entry.iCloudStatus.isReadyToOpen {
             sym = "icloud.and.arrow.down"
-            tint = NSColor.secondaryLabelColor
         } else {
             sym = "doc.richtext"
-            tint = NSColor.secondaryLabelColor
         }
-        iconBadge.tintColor = tint
-        if let img = NSImage(systemSymbolName: sym, accessibilityDescription: nil) {
-            img.isTemplate = true
-            iconBadge.imageView.image = img
-        }
+        cell.iconBadge.tintColor = .secondaryLabelColor
+        cell.iconBadge.imageView.image = Self.cachedSymbol(sym)
 
-        let titleField = NSTextField(labelWithString: entry.title)
-        titleField.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleField.textColor = .labelColor
-        titleField.toolTip = entry.title
-        titleField.lineBreakMode = .byTruncatingTail
-        titleField.maximumNumberOfLines = 1
-        titleField.usesSingleLineMode = true
-        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleField.translatesAutoresizingMaskIntoConstraints = false
+        cell.titleField.stringValue = entry.title
+        cell.titleField.toolTip = entry.title
+        cell.subtitleField.stringValue = entry.subtitle
+        cell.subtitleField.toolTip = entry.subtitle
 
-        let subtitleField = NSTextField(labelWithString: entry.subtitle)
-        subtitleField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        subtitleField.textColor = .secondaryLabelColor
-        subtitleField.toolTip = entry.subtitle
-        subtitleField.lineBreakMode = .byTruncatingMiddle
-        subtitleField.maximumNumberOfLines = 1
-        subtitleField.usesSingleLineMode = true
-        subtitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        subtitleField.translatesAutoresizingMaskIntoConstraints = false
+        cell.pillBadge.style = entry.iCloudStatus == .failed ? .error : .neutral
+        cell.pillBadge.stringValue = entry.progressBadge
 
-        let badgeStyle: MetadataBadge.Style = entry.iCloudStatus == .failed ? .error : .neutral
-        let pillBadge = MetadataBadge(text: entry.progressBadge, style: badgeStyle)
-
-        let favBtn = ReaderChromeButton()
-        favBtn.target = self
-        favBtn.action = #selector(toggleFavoriteClicked(_:))
-        favBtn.tag = row
+        cell.favBtn.tag = row
         let favoriteAction = entry.isFavorite ? "Remove from Favorites" : "Add to Favorites"
-        favBtn.toolTip = favoriteAction
-        favBtn.setAccessibilityLabel(favoriteAction)
-        favBtn.translatesAutoresizingMaskIntoConstraints = false
-        favBtn.image = NSImage(systemSymbolName: entry.isFavorite ? "star.fill" : "star", accessibilityDescription: nil)
-        favBtn.contentTintColor = entry.isFavorite ? .labelColor : .secondaryLabelColor
-
-        let rowSeparator = NSBox()
-        rowSeparator.boxType = .custom
-        rowSeparator.borderWidth = 0
-        rowSeparator.fillColor = ReaderAppearance.hairline
-        rowSeparator.translatesAutoresizingMaskIntoConstraints = false
-        for view in [rowSeparator, iconBadge, titleField, subtitleField, pillBadge, favBtn] {
-            cell.addSubview(view)
-        }
-
-        NSLayoutConstraint.activate([
-            rowSeparator.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
-            rowSeparator.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
-            rowSeparator.bottomAnchor.constraint(equalTo: cell.bottomAnchor),
-            rowSeparator.heightAnchor.constraint(equalToConstant: 1),
-            iconBadge.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 12.0),
-            iconBadge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            iconBadge.widthAnchor.constraint(equalToConstant: 32.0),
-            iconBadge.heightAnchor.constraint(equalToConstant: 32.0),
-
-            titleField.leadingAnchor.constraint(equalTo: iconBadge.trailingAnchor, constant: 12.0),
-            titleField.topAnchor.constraint(equalTo: cell.topAnchor, constant: 8),
-            titleField.trailingAnchor.constraint(lessThanOrEqualTo: pillBadge.leadingAnchor, constant: -12.0),
-
-            subtitleField.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
-            subtitleField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 1.0),
-            subtitleField.trailingAnchor.constraint(lessThanOrEqualTo: pillBadge.leadingAnchor, constant: -12.0),
-
-            pillBadge.trailingAnchor.constraint(equalTo: favBtn.leadingAnchor, constant: -10.0),
-            pillBadge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-
-            favBtn.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12.0),
-            favBtn.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            favBtn.widthAnchor.constraint(equalToConstant: 20.0),
-            favBtn.heightAnchor.constraint(equalToConstant: 20.0)
-        ])
+        cell.favBtn.toolTip = favoriteAction
+        cell.favBtn.setAccessibilityLabel(favoriteAction)
+        cell.favBtn.image = Self.cachedSymbol(entry.isFavorite ? "star.fill" : "star")
+        cell.favBtn.contentTintColor = entry.isFavorite ? .labelColor : .secondaryLabelColor
 
         return cell
     }
@@ -1153,7 +1127,8 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
 
     public func controlTextDidChange(_ obj: Notification) {
         filterText = filterField.stringValue
-        refreshContent()
+        tableHover.clear(in: documentTableView)
+        applyFilterToCachedEntries()
     }
 
     @objc private func documentViewportResized(_ notification: Notification) {
@@ -1170,5 +1145,77 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
 
     @objc public func mouseExited(with event: NSEvent) {
         tableHover.clear(in: documentTableView)
+    }
+}
+
+@MainActor
+private final class HomeDocumentCellView: NSView {
+    let iconBadge = HomeRowIconBadgeView(frame: NSRect(x: 0, y: 0, width: 32, height: 32))
+    let titleField = NSTextField(labelWithString: "")
+    let subtitleField = NSTextField(labelWithString: "")
+    let pillBadge = MetadataBadge(text: "", style: .neutral)
+    let favBtn = ReaderChromeButton()
+    private let rowSeparator = NSBox()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        titleField.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleField.textColor = .labelColor
+        titleField.lineBreakMode = .byTruncatingTail
+        titleField.maximumNumberOfLines = 1
+        titleField.usesSingleLineMode = true
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleField.translatesAutoresizingMaskIntoConstraints = false
+
+        subtitleField.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        subtitleField.textColor = .secondaryLabelColor
+        subtitleField.lineBreakMode = .byTruncatingMiddle
+        subtitleField.maximumNumberOfLines = 1
+        subtitleField.usesSingleLineMode = true
+        subtitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleField.translatesAutoresizingMaskIntoConstraints = false
+
+        favBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        rowSeparator.boxType = .custom
+        rowSeparator.borderWidth = 0
+        rowSeparator.fillColor = ReaderAppearance.hairline
+        rowSeparator.translatesAutoresizingMaskIntoConstraints = false
+
+        for view in [rowSeparator, iconBadge, titleField, subtitleField, pillBadge, favBtn] {
+            addSubview(view)
+        }
+
+        NSLayoutConstraint.activate([
+            rowSeparator.leadingAnchor.constraint(equalTo: leadingAnchor),
+            rowSeparator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            rowSeparator.bottomAnchor.constraint(equalTo: bottomAnchor),
+            rowSeparator.heightAnchor.constraint(equalToConstant: 1),
+            iconBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12.0),
+            iconBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconBadge.widthAnchor.constraint(equalToConstant: 32.0),
+            iconBadge.heightAnchor.constraint(equalToConstant: 32.0),
+
+            titleField.leadingAnchor.constraint(equalTo: iconBadge.trailingAnchor, constant: 12.0),
+            titleField.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            titleField.trailingAnchor.constraint(lessThanOrEqualTo: pillBadge.leadingAnchor, constant: -12.0),
+
+            subtitleField.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
+            subtitleField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 1.0),
+            subtitleField.trailingAnchor.constraint(lessThanOrEqualTo: pillBadge.leadingAnchor, constant: -12.0),
+
+            pillBadge.trailingAnchor.constraint(equalTo: favBtn.leadingAnchor, constant: -10.0),
+            pillBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            favBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12.0),
+            favBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
+            favBtn.widthAnchor.constraint(equalToConstant: 20.0),
+            favBtn.heightAnchor.constraint(equalToConstant: 20.0)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 }
