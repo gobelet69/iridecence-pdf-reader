@@ -34,7 +34,7 @@ if [ -d "$ROOT_DIR/Sources/IridescenceNativeCore" ]; then
             C_OBJS+=("$obj")
         done
     fi
-    SWIFT_FLAGS+=(-Xcc -I"$ROOT_DIR/Sources/IridescenceNativeCore/include" -import-objc-header "$ROOT_DIR/Sources/IridescenceNativeCore/include/iridescence_native.h")
+    SWIFT_FLAGS+=(-Xcc -I"$ROOT_DIR/Sources/IridescenceNativeCore/include")
 fi
 
 if [ ${#C_OBJS[@]} -gt 0 ]; then

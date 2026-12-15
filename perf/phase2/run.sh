@@ -14,10 +14,38 @@ python3 "$suite/fixtures.py" "$run/fixtures"
 if [[ -n "$revision" ]]; then
     git -C "$repo" archive "$revision" Sources/IridescenceCore | tar -xf - -C "$run"
     source="$run/Sources/IridescenceCore"
+    native_dir="$run/Sources/IridescenceNativeCore"
 else
     source="$repo/Sources/IridescenceCore"
+    native_dir="$repo/Sources/IridescenceNativeCore"
 fi
-swiftc -O -whole-module-optimization -swift-version 6 "$suite/Metrics.swift" "$source"/*.swift "$suite/main.swift" -o "$run/ReaderProbe"
+
+SWIFT_FLAGS=(-O -whole-module-optimization -swift-version 6)
+C_OBJS=()
+if [[ -d "$native_dir" ]]; then
+    mkdir -p "$run/native"
+    for cfile in "$native_dir"/*.c; do
+        [ -e "$cfile" ] || continue
+        obj="$run/native/$(basename "$cfile" .c).o"
+        clang -O3 -std=c11 -I"$native_dir/include" -c "$cfile" -o "$obj"
+        C_OBJS+=("$obj")
+    done
+    if [[ "$(uname -m)" = "arm64" ]]; then
+        for sfile in "$native_dir"/*.s; do
+            [ -e "$sfile" ] || continue
+            obj="$run/native/$(basename "$sfile" .s).o"
+            clang -c "$sfile" -o "$obj"
+            C_OBJS+=("$obj")
+        done
+    fi
+    SWIFT_FLAGS+=(-Xcc -I"$native_dir/include")
+fi
+
+if [ ${#C_OBJS[@]} -gt 0 ]; then
+    swiftc "${SWIFT_FLAGS[@]}" "$suite/Metrics.swift" "$source"/*.swift "$suite/main.swift" "${C_OBJS[@]}" -o "$run/ReaderProbe"
+else
+    swiftc "${SWIFT_FLAGS[@]}" "$suite/Metrics.swift" "$source"/*.swift "$suite/main.swift" -o "$run/ReaderProbe"
+fi
 export CFFIXED_USER_HOME="$run/home" IRIDESCENCE_QA_CACHE_DIR="$run/cache"
 case "$mode" in
     index) argument="$run/legacy.bin" ;;

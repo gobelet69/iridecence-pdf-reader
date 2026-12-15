@@ -18,7 +18,16 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "IridescenceNativeCore",
+            path: "Sources/IridescenceNativeCore",
+            publicHeadersPath: "include",
+            cSettings: [
+                .unsafeFlags(["-O3", "-fno-math-errno"], .when(configuration: .release))
+            ]
+        ),
+        .target(
             name: "IridescenceCore",
+            dependencies: ["IridescenceNativeCore"],
             path: "Sources/IridescenceCore",
             linkerSettings: [
                 .linkedFramework("AppKit"),

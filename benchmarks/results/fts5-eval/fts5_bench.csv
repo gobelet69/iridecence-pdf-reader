@@ -1,0 +1,16 @@
+engine,metric,value,extra1,extra2
+ir_native_neon,build_ms,1.426,1566827,3712
+ir_native_neon,hit_common_50_ms,0.0010,51,0
+ir_native_neon,miss_full_ms,0.0204,50,0
+ir_native_neon,diacritic_resume_ms,0.1500,50,0
+ir_native_neon,substring_midword_ms,0.0013,51,0
+sqlite_fts5_unicode61 remove_diacritics 2,build_ms,20.609,2748416,2608
+sqlite_fts5_unicode61 remove_diacritics 2,hit_common_50_ms,0.0703,50,0
+sqlite_fts5_unicode61 remove_diacritics 2,miss_full_ms,0.0078,0,0
+sqlite_fts5_unicode61 remove_diacritics 2,diacritic_resume_ms,0.0557,50,0
+sqlite_fts5_unicode61 remove_diacritics 2,substring_midword_ms,0.0073,0,0
+sqlite_fts5_trigram,build_ms,98.269,9105408,2816
+sqlite_fts5_trigram,hit_common_50_ms,0.1498,50,0
+sqlite_fts5_trigram,miss_full_ms,0.0196,0,0
+sqlite_fts5_trigram,diacritic_resume_ms,0.0247,0,0
+sqlite_fts5_trigram,substring_midword_ms,0.0857,50,0

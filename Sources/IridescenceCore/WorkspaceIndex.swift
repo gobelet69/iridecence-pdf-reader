@@ -2,6 +2,9 @@ import CryptoKit
 import Darwin
 import Foundation
 import PDFKit
+#if canImport(IridescenceNativeCore)
+import IridescenceNativeCore
+#endif
 
 public struct IndexedDocument: Sendable, Equatable {
     public var path: String
@@ -31,7 +34,9 @@ public struct WorkspaceSearchMatch: Sendable, Equatable {
     }
 }
 
-/// Binary `IRIDX1` workspace full-text search index with strict defensive DoS bounds (Rule 3.2).
+/// Binary `IRIDX1` workspace full-text search index backed by contiguous UTF-8 slabs,
+/// zero-copy `mmap` cache loading, 64-bit bigram Bloom filters, and NEON SIMD search
+/// with strict defensive DoS bounds (Rule 3.2).
 public final class WorkspaceIndex: @unchecked Sendable {
     public static let shared = WorkspaceIndex()
 
@@ -41,6 +46,41 @@ public final class WorkspaceIndex: @unchecked Sendable {
     public static let maxPageCount: Int = 25_000
     public static let maxPageTextLength: Int = 5_000_000
 
+    #if canImport(IridescenceNativeCore)
+    private final class NativeDocEntry {
+        let docIdx: UInt32
+        let path: String
+        let fileName: String
+        let logicalPathTrimmed: String
+        lazy var canonicalPathTrimmed: String = {
+            UIConstants.canonicalPath(path).trimmingCharacters(in: Self.slashSet)
+        }()
+        let mtime: UInt64
+        let fileSize: UInt64
+        let pageCount: Int
+
+        private static let slashSet = CharacterSet(charactersIn: "/")
+
+        init(docIdx: UInt32, path: String, mtime: UInt64, fileSize: UInt64, pageCount: Int) {
+            self.docIdx = docIdx
+            self.path = path
+            self.fileName = UIConstants.fastLastPathComponent(path)
+            self.logicalPathTrimmed = UIConstants.fastStandardizedLogicalPath(path)
+                .trimmingCharacters(in: Self.slashSet)
+            self.mtime = mtime
+            self.fileSize = fileSize
+            self.pageCount = pageCount
+        }
+    }
+
+    private var nativeIndex: OpaquePointer?
+    private var nativeEntries: [String: NativeDocEntry] = [:]
+    private var sortedNativeCache: [NativeDocEntry] = []
+    private var sortedDocIndicesCache: [UInt32] = []
+    private var unreferencedNativeDocs: Int = 0
+    #endif
+
+    // Pure-Swift fallback types retained for non-C builds.
     private final class PageSearchMeta {
         let isASCII: Bool
         var bloom64: UInt64
@@ -125,7 +165,20 @@ public final class WorkspaceIndex: @unchecked Sendable {
     private var isSortedDirty = false
     private var workspaceGeneration = UUID()
 
-    public init() {}
+    public init() {
+        #if canImport(IridescenceNativeCore)
+        self.nativeIndex = ir_index_create()
+        #endif
+    }
+
+    deinit {
+        #if canImport(IridescenceNativeCore)
+        if let idx = nativeIndex {
+            ir_index_destroy(idx)
+            nativeIndex = nil
+        }
+        #endif
+    }
 
     public static func defaultCacheURL() -> URL {
         if let directory = ProcessInfo.processInfo.environment["IRIDESCENCE_QA_CACHE_DIR"], directory.hasPrefix("/tmp/") {
@@ -141,7 +194,199 @@ public final class WorkspaceIndex: @unchecked Sendable {
         return appDir.appendingPathComponent("workspace_index.bin")
     }
 
+    #if canImport(IridescenceNativeCore)
+    @discardableResult
+    private static func appendNativeDoc(_ idx: OpaquePointer, doc: IndexedDocument) -> UInt32? {
+        let clampedPages = min(doc.pageTexts.count, maxPageCount)
+        var ptrs: [UnsafePointer<UInt8>?] = Array(repeating: nil, count: clampedPages)
+        var lens: [UInt32] = Array(repeating: 0, count: clampedPages)
+        var ownedBuffers: [[UInt8]] = []
+        ownedBuffers.reserveCapacity(clampedPages)
+
+        for i in 0..<clampedPages {
+            let s = doc.pageTexts[i]
+            var bytes = Array(s.utf8)
+            if bytes.count > maxPageTextLength {
+                bytes = Array(bytes.prefix(maxPageTextLength))
+            }
+            lens[i] = UInt32(bytes.count)
+            ownedBuffers.append(bytes)
+        }
+
+        // Pin all UTF-8 byte arrays safely across the single C call.
+        var added: Int32 = -1
+        func withPinned(_ pIdx: Int) {
+            if pIdx == clampedPages {
+                var pathBytes = Array(doc.path.utf8.prefix(maxPathLength))
+                added = pathBytes.withUnsafeMutableBufferPointer { pBuf in
+                    let pPtr = UnsafePointer<CChar>(OpaquePointer(pBuf.baseAddress))
+                    return ptrs.withUnsafeBufferPointer { ptrArr in
+                        lens.withUnsafeBufferPointer { lenArr in
+                            ir_index_add_doc(
+                                idx,
+                                pPtr,
+                                UInt32(pBuf.count),
+                                doc.mtime,
+                                doc.fileSize,
+                                ptrArr.baseAddress,
+                                lenArr.baseAddress,
+                                UInt32(clampedPages)
+                            )
+                        }
+                    }
+                }
+                return
+            }
+            ownedBuffers[pIdx].withUnsafeBufferPointer { buf in
+                ptrs[pIdx] = buf.baseAddress
+                withPinned(pIdx + 1)
+            }
+        }
+
+        if clampedPages <= 64 {
+            withPinned(0)
+        } else {
+            // Avoid deep Swift stack recursion on 10,000+ page documents: pack into one scratch buffer.
+            var totalBytes = 0
+            for len in lens { totalBytes += Int(len) }
+            var flat = [UInt8]()
+            flat.reserveCapacity(max(totalBytes, 1))
+            var offsets: [Int] = []
+            offsets.reserveCapacity(clampedPages)
+            for b in ownedBuffers {
+                offsets.append(flat.count)
+                flat.append(contentsOf: b)
+            }
+            var pathBytes = Array(doc.path.utf8.prefix(maxPathLength))
+            added = flat.withUnsafeBufferPointer { flatBuf in
+                let base = flatBuf.baseAddress
+                for i in 0..<clampedPages {
+                    ptrs[i] = base?.advanced(by: offsets[i])
+                }
+                return pathBytes.withUnsafeMutableBufferPointer { pBuf in
+                    let pPtr = UnsafePointer<CChar>(OpaquePointer(pBuf.baseAddress))
+                    return ptrs.withUnsafeBufferPointer { ptrArr in
+                        lens.withUnsafeBufferPointer { lenArr in
+                            ir_index_add_doc(
+                                idx,
+                                pPtr,
+                                UInt32(pBuf.count),
+                                doc.mtime,
+                                doc.fileSize,
+                                ptrArr.baseAddress,
+                                lenArr.baseAddress,
+                                UInt32(clampedPages)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        return added >= 0 ? UInt32(added) : nil
+    }
+
+    private static func materializeDoc(native: OpaquePointer, entry: NativeDocEntry) -> IndexedDocument {
+        var pages: [String] = []
+        pages.reserveCapacity(entry.pageCount)
+        for p in 0..<entry.pageCount {
+            var ptr: UnsafePointer<UInt8>?
+            var len: UInt32 = 0
+            var flags: UInt8 = 0
+            if ir_index_get_page_slice(native, entry.docIdx, UInt32(p), &ptr, &len, &flags) == 0,
+               len > 0,
+               let base = ptr {
+                let buf = UnsafeBufferPointer(start: base, count: Int(len))
+                pages.append(String(decoding: buf, as: UTF8.self))
+            } else {
+                pages.append("")
+            }
+        }
+        return IndexedDocument(
+            path: entry.path,
+            mtime: entry.mtime,
+            fileSize: entry.fileSize,
+            pageTexts: pages
+        )
+    }
+
+    private static func decodeDocPath(native: OpaquePointer, docIdx: UInt32) -> (path: String, mtime: UInt64, fileSize: UInt64, pageCount: Int)? {
+        var pathPtr: UnsafePointer<CChar>?
+        var pathLen: UInt32 = 0
+        var mtime: UInt64 = 0
+        var fileSize: UInt64 = 0
+        var firstPage: UInt32 = 0
+        var pageCount: UInt32 = 0
+        guard ir_index_get_doc_meta(native, docIdx, &pathPtr, &pathLen, &mtime, &fileSize, &firstPage, &pageCount) == 0,
+              let base = pathPtr else {
+            return nil
+        }
+        let u8Ptr = UnsafeRawPointer(base).assumingMemoryBound(to: UInt8.self)
+        let path = String(decoding: UnsafeBufferPointer(start: u8Ptr, count: Int(pathLen)), as: UTF8.self)
+        return (path, mtime, fileSize, Int(pageCount))
+    }
+
+    private func rebuildSortedNativeIfNeededLocked() {
+        guard isSortedDirty else { return }
+        sortedNativeCache = nativeEntries.values.sorted { $0.path < $1.path }
+        sortedDocIndicesCache = sortedNativeCache.map(\.docIdx)
+        isSortedDirty = false
+    }
+
+    private func appendDocPagesLocked(_ idx: OpaquePointer, from src: OpaquePointer, srcDocIdx: UInt32, resolvedPath: String, mtime: UInt64, fileSize: UInt64, pageCount: Int) -> UInt32? {
+        var ptrs: [UnsafePointer<UInt8>?] = Array(repeating: nil, count: pageCount)
+        var lens: [UInt32] = Array(repeating: 0, count: pageCount)
+        for p in 0..<pageCount {
+            var pPtr: UnsafePointer<UInt8>?
+            var pLen: UInt32 = 0
+            var flags: UInt8 = 0
+            if ir_index_get_page_slice(src, srcDocIdx, UInt32(p), &pPtr, &pLen, &flags) == 0 {
+                ptrs[p] = pPtr
+                lens[p] = pLen
+            }
+        }
+        var pathBytes = Array(resolvedPath.utf8.prefix(Self.maxPathLength))
+        let added = pathBytes.withUnsafeMutableBufferPointer { pBuf in
+            let cPath = UnsafePointer<CChar>(OpaquePointer(pBuf.baseAddress))
+            return ptrs.withUnsafeBufferPointer { ptrArr in
+                lens.withUnsafeBufferPointer { lenArr in
+                    ir_index_add_doc(
+                        idx,
+                        cPath,
+                        UInt32(pBuf.count),
+                        mtime,
+                        fileSize,
+                        ptrArr.baseAddress,
+                        lenArr.baseAddress,
+                        UInt32(pageCount)
+                    )
+                }
+            }
+        }
+        return added >= 0 ? UInt32(added) : nil
+    }
+    #endif
+
     public func upsert(_ doc: IndexedDocument) {
+        #if canImport(IridescenceNativeCore)
+        lock.lock()
+        defer { lock.unlock() }
+        guard let idx = nativeIndex else { return }
+        guard nativeEntries.count < Self.maxItemCount || nativeEntries[doc.path] != nil else { return }
+        if nativeEntries[doc.path] != nil {
+            unreferencedNativeDocs += 1
+        }
+        if let docIdx = Self.appendNativeDoc(idx, doc: doc) {
+            nativeEntries[doc.path] = NativeDocEntry(
+                docIdx: docIdx,
+                path: doc.path,
+                mtime: doc.mtime,
+                fileSize: doc.fileSize,
+                pageCount: min(doc.pageTexts.count, Self.maxPageCount)
+            )
+            isSortedDirty = true
+        }
+        #else
         let entry = IndexedEntry(doc: doc)
         lock.lock()
         if entries.count < Self.maxItemCount || entries[doc.path] != nil {
@@ -149,18 +394,33 @@ public final class WorkspaceIndex: @unchecked Sendable {
             isSortedDirty = true
         }
         lock.unlock()
+        #endif
     }
 
     public func document(forPath path: String) -> IndexedDocument? {
+        #if canImport(IridescenceNativeCore)
+        lock.lock()
+        defer { lock.unlock() }
+        guard let idx = nativeIndex, let entry = nativeEntries[path] else { return nil }
+        return Self.materializeDoc(native: idx, entry: entry)
+        #else
         lock.lock()
         defer { lock.unlock() }
         return entries[path]?.doc
+        #endif
     }
 
     public func allDocuments() -> [IndexedDocument] {
+        #if canImport(IridescenceNativeCore)
+        lock.lock()
+        defer { lock.unlock() }
+        guard let idx = nativeIndex else { return [] }
+        return nativeEntries.values.map { Self.materializeDoc(native: idx, entry: $0) }
+        #else
         lock.lock()
         defer { lock.unlock() }
         return entries.values.map(\.doc)
+        #endif
     }
 
     private func sortedSnapshot() -> [IndexedEntry] {
@@ -178,8 +438,18 @@ public final class WorkspaceIndex: @unchecked Sendable {
     public func beginWorkspace() -> UUID {
         lock.withLock {
             workspaceGeneration = UUID()
+            #if canImport(IridescenceNativeCore)
+            if let idx = nativeIndex {
+                ir_index_clear(idx)
+            }
+            nativeEntries.removeAll(keepingCapacity: false)
+            sortedNativeCache.removeAll(keepingCapacity: false)
+            sortedDocIndicesCache.removeAll(keepingCapacity: false)
+            unreferencedNativeDocs = 0
+            #else
             entries.removeAll(keepingCapacity: false)
             sortedEntriesCache.removeAll(keepingCapacity: false)
+            #endif
             isSortedDirty = false
             return workspaceGeneration
         }
@@ -370,12 +640,78 @@ public final class WorkspaceIndex: @unchecked Sendable {
     }
 
     public func saveToDisk(url: URL = WorkspaceIndex.defaultCacheURL()) {
+        #if canImport(IridescenceNativeCore)
+        let data: Data? = lock.withLock {
+            guard let idx = nativeIndex else { return nil }
+            rebuildSortedNativeIfNeededLocked()
+            let docIndices = sortedDocIndicesCache
+            var outBuf: UnsafeMutablePointer<UInt8>?
+            var outLen: Int = 0
+            let rc = docIndices.withUnsafeBufferPointer { arr in
+                ir_index_serialize_subset_iridx1(idx, arr.baseAddress, UInt32(arr.count), &outBuf, &outLen)
+            }
+            guard rc == 0, let buf = outBuf else { return nil }
+            return Data(bytesNoCopy: buf, count: outLen, deallocator: .custom { ptr, _ in ir_free(ptr) })
+        }
+        if let data {
+            try? data.write(to: url, options: .atomic)
+        }
+        #else
         let docs = allDocuments()
         let data = Self.serialize(docs)
         try? data.write(to: url, options: .atomic)
+        #endif
     }
 
     public func loadFromDisk(url: URL = WorkspaceIndex.defaultCacheURL()) {
+        #if canImport(IridescenceNativeCore)
+        guard let tmpIdx = ir_index_create() else { return }
+        let loaded = url.path.withCString { cPath in
+            ir_index_load_iridx1_mmap(tmpIdx, cPath)
+        }
+        guard loaded == 0 else {
+            ir_index_destroy(tmpIdx)
+            return
+        }
+        let docCount = ir_index_doc_count(tmpIdx)
+        lock.lock()
+        defer { lock.unlock() }
+        if nativeEntries.isEmpty, let oldIdx = nativeIndex {
+            // Fast path: swap zero-copy mmap index directly without copying any pages to heap!
+            ir_index_destroy(oldIdx)
+            nativeIndex = tmpIdx
+            for d in 0..<docCount {
+                guard let meta = Self.decodeDocPath(native: tmpIdx, docIdx: d) else { continue }
+                nativeEntries[meta.path] = NativeDocEntry(
+                    docIdx: d,
+                    path: meta.path,
+                    mtime: meta.mtime,
+                    fileSize: meta.fileSize,
+                    pageCount: meta.pageCount
+                )
+            }
+            isSortedDirty = true
+        } else if let idx = nativeIndex {
+            for d in 0..<docCount {
+                guard let meta = Self.decodeDocPath(native: tmpIdx, docIdx: d) else { continue }
+                guard nativeEntries.count < Self.maxItemCount || nativeEntries[meta.path] != nil else { continue }
+                if nativeEntries[meta.path] != nil { unreferencedNativeDocs += 1 }
+                if let newDocIdx = appendDocPagesLocked(idx, from: tmpIdx, srcDocIdx: d, resolvedPath: meta.path, mtime: meta.mtime, fileSize: meta.fileSize, pageCount: meta.pageCount) {
+                    nativeEntries[meta.path] = NativeDocEntry(
+                        docIdx: newDocIdx,
+                        path: meta.path,
+                        mtime: meta.mtime,
+                        fileSize: meta.fileSize,
+                        pageCount: meta.pageCount
+                    )
+                }
+            }
+            isSortedDirty = true
+            ir_index_destroy(tmpIdx)
+        } else {
+            ir_index_destroy(tmpIdx)
+        }
+        #else
         guard let data = try? Data(contentsOf: url, options: .alwaysMapped),
               let docs = Self.deserialize(data) else {
             return
@@ -387,6 +723,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
         }
         isSortedDirty = true
         lock.unlock()
+        #endif
     }
 
     // MARK: - Incremental Indexing & Search
@@ -409,6 +746,40 @@ public final class WorkspaceIndex: @unchecked Sendable {
             }
         }
         let cache = Self.workspaceCacheURL(root: rootPath, legacyCache: legacyCache)
+
+        #if canImport(IridescenceNativeCore)
+        var changed = false
+        let loadedFromWorkspaceCache: Bool = loadNativeCacheFile(cache, pathsByIdentity: pathsByIdentity, generation: generation)
+        if !loadedFromWorkspaceCache {
+            let loadedLegacy = loadNativeCacheFile(legacyCache, pathsByIdentity: pathsByIdentity, generation: generation)
+            if loadedLegacy {
+                let count = lock.withLock { nativeEntries.count }
+                if count > 0 { changed = true }
+            }
+        }
+        guard isCurrent(generation) else { return }
+
+        var toParse: [WorkspaceNode.ScannedPDFEntry] = []
+        toParse.reserveCapacity(64)
+        lock.lock()
+        for entry in pdfEntries where !entry.isPlaceholder {
+            if let existing = nativeEntries[entry.path],
+               existing.mtime == entry.mtime && existing.fileSize == entry.fileSize {
+                continue
+            }
+            toParse.append(entry)
+        }
+        lock.unlock()
+
+        if !toParse.isEmpty {
+            let parsedDocs = parsePDFEntriesInParallel(toParse, generation: generation)
+            if !parsedDocs.isEmpty, isCurrent(generation) {
+                if mergeNative(parsedDocs, generation: generation) { changed = true }
+            }
+        }
+
+        if changed { saveNativeWorkspaceCache(at: cache, generation: generation) }
+        #else
         func load(_ file: URL) -> [IndexedDocument]? {
             guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else { return nil }
             return Self.deserialize(data) { path in
@@ -421,7 +792,6 @@ public final class WorkspaceIndex: @unchecked Sendable {
         guard merge(documents, generation: generation) else { return }
         var changed = saved == nil && !documents.isEmpty
 
-        // Filter files that actually need PDF parsing (skip placeholders & unchanged mtime+size)
         var toParse: [WorkspaceNode.ScannedPDFEntry] = []
         toParse.reserveCapacity(64)
         lock.lock()
@@ -435,67 +805,193 @@ public final class WorkspaceIndex: @unchecked Sendable {
         lock.unlock()
 
         if !toParse.isEmpty {
-            final class ParallelParseState: @unchecked Sendable {
-                let lock = NSLock()
-                let items: [WorkspaceNode.ScannedPDFEntry]
-                var nextIndex = 0
-                var parsed: [IndexedDocument] = []
-
-                init(items: [WorkspaceNode.ScannedPDFEntry]) {
-                    self.items = items
-                    self.parsed.reserveCapacity(items.count)
-                }
-
-                func nextItem() -> WorkspaceNode.ScannedPDFEntry? {
-                    lock.lock()
-                    defer { lock.unlock() }
-                    guard nextIndex < items.count else { return nil }
-                    let item = items[nextIndex]
-                    nextIndex += 1
-                    return item
-                }
-
-                func append(_ docs: [IndexedDocument]) {
-                    guard !docs.isEmpty else { return }
-                    lock.lock()
-                    parsed.append(contentsOf: docs)
-                    lock.unlock()
-                }
-            }
-
-            let state = ParallelParseState(items: toParse)
-            let workerCount = min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
-            let effectiveWorkers = toParse.count < 4 ? 1 : workerCount
-            DispatchQueue.concurrentPerform(iterations: effectiveWorkers) { _ in
-                var localParsed: [IndexedDocument] = []
-                while self.isCurrent(generation), let item = state.nextItem() {
-                    autoreleasepool {
-                        guard let pdf = PDFDocument(url: URL(fileURLWithPath: item.path)), !pdf.isLocked else { return }
-                        let pageCount = min(pdf.pageCount, Self.maxPageCount)
-                        var pageTexts: [String] = []
-                        pageTexts.reserveCapacity(pageCount)
-                        for pIdx in 0..<pageCount {
-                            if !self.isCurrent(generation) { return }
-                            let text = pdf.page(at: pIdx)?.string ?? ""
-                            if text.utf8.count > Self.maxPageTextLength {
-                                pageTexts.append(String(text.prefix(Self.maxPageTextLength / 2)))
-                            } else {
-                                pageTexts.append(text)
-                            }
-                        }
-                        localParsed.append(IndexedDocument(path: item.path, mtime: item.mtime, fileSize: item.fileSize, pageTexts: pageTexts))
-                    }
-                }
-                state.append(localParsed)
-            }
-
-            if !state.parsed.isEmpty, isCurrent(generation) {
-                if merge(state.parsed, generation: generation) { changed = true }
+            let parsedDocs = parsePDFEntriesInParallel(toParse, generation: generation)
+            if !parsedDocs.isEmpty, isCurrent(generation) {
+                if merge(parsedDocs, generation: generation) { changed = true }
             }
         }
 
         if changed { saveWorkspaceCache(at: cache, generation: generation) }
+        #endif
     }
+
+    private func parsePDFEntriesInParallel(_ toParse: [WorkspaceNode.ScannedPDFEntry], generation: UUID) -> [IndexedDocument] {
+        final class ParallelParseState: @unchecked Sendable {
+            let lock = NSLock()
+            let items: [WorkspaceNode.ScannedPDFEntry]
+            var nextIndex = 0
+            var parsed: [IndexedDocument] = []
+
+            init(items: [WorkspaceNode.ScannedPDFEntry]) {
+                self.items = items
+                self.parsed.reserveCapacity(items.count)
+            }
+
+            func nextItem() -> WorkspaceNode.ScannedPDFEntry? {
+                lock.lock()
+                defer { lock.unlock() }
+                guard nextIndex < items.count else { return nil }
+                let item = items[nextIndex]
+                nextIndex += 1
+                return item
+            }
+
+            func append(_ docs: [IndexedDocument]) {
+                guard !docs.isEmpty else { return }
+                lock.lock()
+                parsed.append(contentsOf: docs)
+                lock.unlock()
+            }
+        }
+
+        let state = ParallelParseState(items: toParse)
+        let workerCount = min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
+        let effectiveWorkers = toParse.count < 4 ? 1 : workerCount
+        DispatchQueue.concurrentPerform(iterations: effectiveWorkers) { _ in
+            var localParsed: [IndexedDocument] = []
+            while self.isCurrent(generation), let item = state.nextItem() {
+                autoreleasepool {
+                    guard let pdf = PDFDocument(url: URL(fileURLWithPath: item.path)), !pdf.isLocked else { return }
+                    let pageCount = min(pdf.pageCount, Self.maxPageCount)
+                    var pageTexts: [String] = []
+                    pageTexts.reserveCapacity(pageCount)
+                    for pIdx in 0..<pageCount {
+                        if !self.isCurrent(generation) { return }
+                        let text = pdf.page(at: pIdx)?.string ?? ""
+                        if text.utf8.count > Self.maxPageTextLength {
+                            pageTexts.append(String(text.prefix(Self.maxPageTextLength / 2)))
+                        } else {
+                            pageTexts.append(text)
+                        }
+                    }
+                    localParsed.append(IndexedDocument(path: item.path, mtime: item.mtime, fileSize: item.fileSize, pageTexts: pageTexts))
+                }
+            }
+            state.append(localParsed)
+        }
+        return state.parsed
+    }
+
+    #if canImport(IridescenceNativeCore)
+    private func loadNativeCacheFile(_ url: URL, pathsByIdentity: [String: String], generation: UUID) -> Bool {
+        guard isCurrent(generation) else { return false }
+        guard let tmpIdx = ir_index_create() else { return false }
+        let rc = url.path.withCString { cPath in
+            ir_index_load_iridx1_mmap(tmpIdx, cPath)
+        }
+        guard rc == 0 else {
+            ir_index_destroy(tmpIdx)
+            return false
+        }
+
+        let totalDocs = ir_index_doc_count(tmpIdx)
+        var matched: [(srcIdx: UInt32, resolvedPath: String, mtime: UInt64, fileSize: UInt64, pageCount: Int)] = []
+        matched.reserveCapacity(min(Int(totalDocs), pathsByIdentity.count))
+        for d in 0..<totalDocs {
+            guard isCurrent(generation) else {
+                ir_index_destroy(tmpIdx)
+                return false
+            }
+            guard let meta = Self.decodeDocPath(native: tmpIdx, docIdx: d) else { continue }
+            if let targetPath = pathsByIdentity[UIConstants.fastStandardizedLogicalPath(meta.path)] {
+                matched.append((d, targetPath, meta.mtime, meta.fileSize, meta.pageCount))
+            }
+        }
+
+        return lock.withLock {
+            guard !Task.isCancelled, workspaceGeneration == generation else {
+                ir_index_destroy(tmpIdx)
+                return false
+            }
+            if nativeEntries.isEmpty, let oldIdx = nativeIndex {
+                // Zero-copy mmap swap!
+                ir_index_destroy(oldIdx)
+                nativeIndex = tmpIdx
+                unreferencedNativeDocs = Int(totalDocs) - matched.count
+                for m in matched where nativeEntries.count < Self.maxItemCount || nativeEntries[m.resolvedPath] != nil {
+                    nativeEntries[m.resolvedPath] = NativeDocEntry(
+                        docIdx: m.srcIdx,
+                        path: m.resolvedPath,
+                        mtime: m.mtime,
+                        fileSize: m.fileSize,
+                        pageCount: m.pageCount
+                    )
+                    isSortedDirty = true
+                }
+                return true
+            } else if let idx = nativeIndex {
+                for m in matched where nativeEntries.count < Self.maxItemCount || nativeEntries[m.resolvedPath] != nil {
+                    if nativeEntries[m.resolvedPath] != nil { unreferencedNativeDocs += 1 }
+                    if let newIdx = appendDocPagesLocked(idx, from: tmpIdx, srcDocIdx: m.srcIdx, resolvedPath: m.resolvedPath, mtime: m.mtime, fileSize: m.fileSize, pageCount: m.pageCount) {
+                        nativeEntries[m.resolvedPath] = NativeDocEntry(
+                            docIdx: newIdx,
+                            path: m.resolvedPath,
+                            mtime: m.mtime,
+                            fileSize: m.fileSize,
+                            pageCount: m.pageCount
+                        )
+                        isSortedDirty = true
+                    }
+                }
+                ir_index_destroy(tmpIdx)
+                return true
+            } else {
+                ir_index_destroy(tmpIdx)
+                return false
+            }
+        }
+    }
+
+    private func mergeNative(_ documents: [IndexedDocument], generation: UUID) -> Bool {
+        return lock.withLock {
+            guard !Task.isCancelled, workspaceGeneration == generation, let idx = nativeIndex else { return false }
+            for doc in documents where nativeEntries.count < Self.maxItemCount || nativeEntries[doc.path] != nil {
+                if nativeEntries[doc.path] != nil {
+                    unreferencedNativeDocs += 1
+                }
+                if let docIdx = Self.appendNativeDoc(idx, doc: doc) {
+                    nativeEntries[doc.path] = NativeDocEntry(
+                        docIdx: docIdx,
+                        path: doc.path,
+                        mtime: doc.mtime,
+                        fileSize: doc.fileSize,
+                        pageCount: min(doc.pageTexts.count, Self.maxPageCount)
+                    )
+                    isSortedDirty = true
+                }
+            }
+            return true
+        }
+    }
+
+    private func saveNativeWorkspaceCache(at url: URL, generation: UUID) {
+        let serialized: Data? = lock.withLock {
+            guard workspaceGeneration == generation, !Task.isCancelled, let idx = nativeIndex else { return nil }
+            rebuildSortedNativeIfNeededLocked()
+            let docIndices = sortedDocIndicesCache
+            var outBuf: UnsafeMutablePointer<UInt8>?
+            var outLen: Int = 0
+            let rc = docIndices.withUnsafeBufferPointer { arr in
+                ir_index_serialize_subset_iridx1(idx, arr.baseAddress, UInt32(arr.count), &outBuf, &outLen)
+            }
+            guard rc == 0, let buf = outBuf else { return nil }
+            return Data(bytesNoCopy: buf, count: outLen, deallocator: .custom { ptr, _ in ir_free(ptr) })
+        }
+        guard let serialized else { return }
+        let temporary = url.appendingPathExtension(UUID().uuidString + ".tmp")
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            try serialized.write(to: temporary)
+            lock.withLock {
+                guard workspaceGeneration == generation, !Task.isCancelled else { return }
+                _ = rename(temporary.path, url.path)
+            }
+        } catch {
+            // Search remains available from memory when caching is unavailable.
+        }
+    }
+    #endif
 
     private func isCurrent(_ generation: UUID) -> Bool {
         !Task.isCancelled && lock.withLock { workspaceGeneration == generation }
@@ -533,7 +1029,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
         }
     }
 
-    // MARK: - High-Speed Search with Bloom Prefilter & Exact Unicode Semantics
+    // MARK: - High-Speed Search with Bloom Prefilter, NEON SIMD & Exact Unicode Semantics
 
     @inline(__always)
     private static func computeFoldedBloom64(_ folded: String) -> UInt64 {
@@ -608,7 +1104,6 @@ public final class WorkspaceIndex: @unchecked Sendable {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, maxResults > 0 else { return [] }
 
-        let docs = sortedSnapshot()
         let slashes = CharacterSet(charactersIn: "/")
         let scope: (logicalPrefix: String, canonicalPrefix: String)? = root.flatMap { root in
             let canonical = UIConstants.canonicalPath(root).trimmingCharacters(in: slashes)
@@ -630,6 +1125,140 @@ public final class WorkspaceIndex: @unchecked Sendable {
         let queryBloom: UInt64 = foldedQuery.utf8.count >= 2 ? Self.computeFoldedBloom64(foldedQuery) : 0
         let canUseFoldedBloom = queryBloom != 0 && foldedQuery.utf8.allSatisfy { $0 < 0x80 }
 
+        #if canImport(IridescenceNativeCore)
+        return lock.withLock {
+            guard !Task.isCancelled, let idx = nativeIndex else { return [] }
+            rebuildSortedNativeIfNeededLocked()
+
+            var entryByDocIdx: [UInt32: NativeDocEntry] = [:]
+            let activeIndices: [UInt32]
+            if let scope {
+                var filteredIndices: [UInt32] = []
+                filteredIndices.reserveCapacity(sortedNativeCache.count)
+                for entry in sortedNativeCache {
+                    if !entry.logicalPathTrimmed.hasPrefix(scope.logicalPrefix) {
+                        guard entry.canonicalPathTrimmed.hasPrefix(scope.canonicalPrefix) else { continue }
+                    }
+                    filteredIndices.append(entry.docIdx)
+                    entryByDocIdx[entry.docIdx] = entry
+                }
+                activeIndices = filteredIndices
+            } else {
+                activeIndices = sortedDocIndicesCache
+                entryByDocIdx.reserveCapacity(sortedNativeCache.count)
+                for entry in sortedNativeCache {
+                    entryByDocIdx[entry.docIdx] = entry
+                }
+            }
+
+            guard !activeIndices.isEmpty else { return [] }
+
+            let docCount = UInt32(activeIndices.count)
+            let hitCap = max(maxResults * 4, 256)
+            var hitBuffer = [IrSearchHit](repeating: IrSearchHit(), count: hitCap)
+            var matches: [WorkspaceSearchMatch] = []
+            matches.reserveCapacity(min(maxResults, 64))
+
+            var cursorDocPos: UInt32 = 0
+            var cursorPagePos: UInt32 = 0
+            let needleBytes = queryIsASCII ? queryLowerASCII : Array(foldedQuery.utf8)
+
+            while cursorDocPos < docCount && matches.count < maxResults {
+                if Task.isCancelled { return [] }
+                let remainingNeeded = UInt32(maxResults - matches.count)
+                var nextDocPos: UInt32 = docCount
+                var nextPagePos: UInt32 = 0
+
+                let returnedHits: UInt32 = activeIndices.withUnsafeBufferPointer { docBuf in
+                    needleBytes.withUnsafeBufferPointer { nBuf in
+                        hitBuffer.withUnsafeMutableBufferPointer { outBuf in
+                            ir_index_search_batch(
+                                idx,
+                                docBuf.baseAddress,
+                                docCount,
+                                cursorDocPos,
+                                cursorPagePos,
+                                nBuf.baseAddress,
+                                UInt32(nBuf.count),
+                                queryBloom,
+                                queryIsASCII,
+                                canUseFoldedBloom || (queryIsASCII && queryBloom != 0),
+                                remainingNeeded,
+                                UInt32(hitCap),
+                                outBuf.baseAddress,
+                                &nextDocPos,
+                                &nextPagePos,
+                                nil
+                            )
+                        }
+                    }
+                }
+
+                for hIdx in 0..<Int(returnedHits) {
+                    if Task.isCancelled { return [] }
+                    let hit = hitBuffer[hIdx]
+                    guard let entry = entryByDocIdx[hit.doc_idx] else { continue }
+
+                    var pagePtr: UnsafePointer<UInt8>?
+                    var pageLen: UInt32 = 0
+                    var pageFlags: UInt8 = 0
+                    guard ir_index_get_page_slice(idx, hit.doc_idx, hit.page_idx, &pagePtr, &pageLen, &pageFlags) == 0,
+                          let base = pagePtr else { continue }
+
+                    if hit.needs_icu_verify == 0 {
+                        // Confirmed pure-ASCII NEON match: build snippet over small context window without decoding whole page!
+                        let totalLen = Int(pageLen)
+                        let matchOff = Int(hit.match_offset)
+                        let matchLen = Int(hit.match_len)
+                        let snippet = Self.buildASCIISliceSnippet(
+                            ptr: base,
+                            totalLen: totalLen,
+                            matchOffset: matchOff,
+                            matchLength: matchLen,
+                            contextChars: 36
+                        )
+                        matches.append(WorkspaceSearchMatch(
+                            pdfPath: entry.path,
+                            fileName: entry.fileName,
+                            pageIndex: Int(hit.page_idx),
+                            snippet: snippet
+                        ))
+                        if matches.count >= maxResults { return matches }
+                    } else {
+                        // Unicode candidate: decode page once, lazily cache folded Bloom64 in C slab, and verify via Foundation ICU.
+                        let pageText = String(decoding: UnsafeBufferPointer(start: base, count: Int(pageLen)), as: UTF8.self)
+                        if canUseFoldedBloom && (pageFlags & UInt8(IR_PAGE_FLAG_BLOOM_VALID)) == 0 {
+                            let folded = pageText.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                            let pageBloom = Self.computeFoldedBloom64(folded)
+                            ir_index_set_page_bloom(idx, hit.doc_idx, hit.page_idx, pageBloom)
+                            if (pageBloom & queryBloom) != queryBloom {
+                                continue
+                            }
+                        }
+                        if let range = pageText.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) {
+                            let snippet = Self.buildSnippet(in: pageText, matchRange: range)
+                            matches.append(WorkspaceSearchMatch(
+                                pdfPath: entry.path,
+                                fileName: entry.fileName,
+                                pageIndex: Int(hit.page_idx),
+                                snippet: snippet
+                            ))
+                            if matches.count >= maxResults { return matches }
+                        }
+                    }
+                }
+
+                if nextDocPos <= cursorDocPos && nextPagePos <= cursorPagePos && returnedHits == 0 {
+                    break
+                }
+                cursorDocPos = nextDocPos
+                cursorPagePos = nextPagePos
+            }
+
+            return matches
+        }
+        #else
+        let docs = sortedSnapshot()
         var matches: [WorkspaceSearchMatch] = []
         matches.reserveCapacity(min(maxResults, 64))
 
@@ -683,7 +1312,64 @@ public final class WorkspaceIndex: @unchecked Sendable {
             }
         }
         return matches
+        #endif
     }
+
+    #if canImport(IridescenceNativeCore)
+    /// Exact ASCII snippet builder stepping CRLF as 1 grapheme cluster and collapsing whitespace via C `ir_utf8_collapse_ws`.
+    private static func buildASCIISliceSnippet(
+        ptr: UnsafePointer<UInt8>,
+        totalLen: Int,
+        matchOffset: Int,
+        matchLength: Int,
+        contextChars: Int = 36
+    ) -> String {
+        var startOff = matchOffset
+        var rem = contextChars
+        while rem > 0 && startOff > 0 {
+            if startOff >= 2 && ptr[startOff - 1] == 10 && ptr[startOff - 2] == 13 {
+                startOff -= 2
+            } else {
+                startOff -= 1
+            }
+            rem -= 1
+        }
+
+        var endOff = min(totalLen, matchOffset + matchLength)
+        rem = contextChars
+        while rem > 0 && endOff < totalLen {
+            if endOff + 1 < totalLen && ptr[endOff] == 13 && ptr[endOff + 1] == 10 {
+                endOff += 2
+            } else {
+                endOff += 1
+            }
+            rem -= 1
+        }
+
+        let sliceLen = max(0, endOff - startOff)
+        let prefixDots = startOff > 0
+        let suffixDots = endOff < totalLen
+        if sliceLen == 0 {
+            if prefixDots && suffixDots { return "……" }
+            if prefixDots || suffixDots { return "…" }
+            return ""
+        }
+
+        var collapsedLen = 0
+        let body: String = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: sliceLen) { tmp in
+            collapsedLen = ir_utf8_collapse_ws(ptr.advanced(by: startOff), sliceLen, tmp.baseAddress)
+            return String(decoding: UnsafeBufferPointer(start: tmp.baseAddress, count: collapsedLen), as: UTF8.self)
+        }
+        if prefixDots && suffixDots {
+            return "…" + body + "…"
+        } else if prefixDots {
+            return "…" + body
+        } else if suffixDots {
+            return body + "…"
+        }
+        return body
+    }
+    #endif
 
     /// Single-pass whitespace collapsing snippet builder preserving exact original output semantics.
     public static func buildSnippet(in text: String, matchRange: Range<String.Index>, contextChars: Int = 36) -> String {

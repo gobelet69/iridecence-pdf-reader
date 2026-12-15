@@ -33,6 +33,10 @@
 		A10000240000000000000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000240000000000000001 /* main.swift */; };
 		A10000250000000000000001 /* IridescenceDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000250000000000000001 /* IridescenceDesignSystem.swift */; };
 		A10000260000000000000001 /* PDFPageThumbnailController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000260000000000000001 /* PDFPageThumbnailController.swift */; };
+		A10000270000000000000001 /* iridx_simd.c in Sources */ = {isa = PBXBuildFile; fileRef = A20000270000000000000001 /* iridx_simd.c */; };
+		A10000280000000000000001 /* iridx_store.c in Sources */ = {isa = PBXBuildFile; fileRef = A20000280000000000000001 /* iridx_store.c */; };
+		A10000290000000000000001 /* ir_fs_scan.c in Sources */ = {isa = PBXBuildFile; fileRef = A20000290000000000000001 /* ir_fs_scan.c */; };
+		A10000300000000000000001 /* iridx_neon_arm64.s in Sources */ = {isa = PBXBuildFile; fileRef = A20000300000000000000001 /* iridx_neon_arm64.s */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -62,6 +66,10 @@
 		A20000240000000000000001 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		A20000250000000000000001 /* IridescenceDesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IridescenceDesignSystem.swift; sourceTree = "<group>"; };
 		A20000260000000000000001 /* PDFPageThumbnailController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFPageThumbnailController.swift; sourceTree = "<group>"; };
+		A20000270000000000000001 /* iridx_simd.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = iridx_simd.c; sourceTree = "<group>"; };
+		A20000280000000000000001 /* iridx_store.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = iridx_store.c; sourceTree = "<group>"; };
+		A20000290000000000000001 /* ir_fs_scan.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ir_fs_scan.c; sourceTree = "<group>"; };
+		A20000300000000000000001 /* iridx_neon_arm64.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm.asm; path = iridx_neon_arm64.s; sourceTree = "<group>"; };
 		A30000010000000000000001 /* Iridescence */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = Iridescence; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -89,6 +97,7 @@
 			children = (
 				A50000030000000000000001 /* IridescenceCore */,
 				A50000040000000000000001 /* IridescenceApp */,
+				A50000060000000000000001 /* IridescenceNativeCore */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -139,6 +148,17 @@
 				A30000010000000000000001 /* Iridescence */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A50000060000000000000001 /* IridescenceNativeCore */ = {
+			isa = PBXGroup;
+			children = (
+				A20000270000000000000001 /* iridx_simd.c */,
+				A20000280000000000000001 /* iridx_store.c */,
+				A20000290000000000000001 /* ir_fs_scan.c */,
+				A20000300000000000000001 /* iridx_neon_arm64.s */,
+			);
+			path = IridescenceNativeCore;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -218,6 +238,10 @@
 				A10000240000000000000001 /* main.swift in Sources */,
 				A10000250000000000000001 /* IridescenceDesignSystem.swift in Sources */,
 				A10000260000000000000001 /* PDFPageThumbnailController.swift in Sources */,
+				A10000270000000000000001 /* iridx_simd.c in Sources */,
+				A10000280000000000000001 /* iridx_store.c in Sources */,
+				A10000290000000000000001 /* ir_fs_scan.c in Sources */,
+				A10000300000000000000001 /* iridx_neon_arm64.s in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -236,11 +260,13 @@
 				ENABLE_TESTABILITY = YES;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_OPTIMIZATION_LEVEL = 0;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/IridescenceNativeCore/include";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/IridescenceNativeCore/include";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
 			};
@@ -256,11 +282,13 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/IridescenceNativeCore/include";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/IridescenceNativeCore/include";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 6.0;
 			};

@@ -2,6 +2,9 @@ import AppKit
 import Darwin
 import Foundation
 import PDFKit
+#if canImport(IridescenceNativeCore)
+import IridescenceNativeCore
+#endif
 
 /// Explicit 7-state iCloud & file availability model (Section 5.2).
 public enum ICloudStatus: UInt8, Sendable, Equatable {
@@ -595,6 +598,51 @@ public final class WorkspaceNode: NSObject {
         onlyLocallyAvailable: Bool = false,
         maxItems: Int = maxTotalItems
     ) -> [ScannedPDFEntry] {
+        guard !Task.isCancelled else { return [] }
+        #if canImport(IridescenceNativeCore)
+        var nativeResult = IrScanResult()
+        let rc = rootPath.withCString { cRoot in
+            ir_fs_scan_pdfs(
+                cRoot,
+                showHiddenFiles,
+                !onlyLocallyAvailable,
+                UInt32(max(1, min(maxItems, maxTotalItems))),
+                Int32(maxRecursionDepth),
+                &nativeResult,
+                nil
+            )
+        }
+        if rc == 0 {
+            defer { ir_fs_scan_free(&nativeResult) }
+            let count = Int(nativeResult.count)
+            guard count > 0, let items = nativeResult.items else { return [] }
+            var results: [ScannedPDFEntry] = []
+            results.reserveCapacity(count)
+            for i in 0..<count {
+                if Task.isCancelled { return [] }
+                let item = items[i]
+                guard let pathPtr = item.path else { continue }
+                let buf = UnsafeBufferPointer(
+                    start: UnsafeRawPointer(pathPtr).assumingMemoryBound(to: UInt8.self),
+                    count: Int(item.path_len)
+                )
+                let pathStr = String(decoding: buf, as: UTF8.self)
+                let isPh = item.is_placeholder != 0
+                if onlyLocallyAvailable {
+                    if isPh { continue }
+                    let st = SystemICloudProviderBackend.inspectSystemStatus(for: URL(fileURLWithPath: pathStr)).status
+                    if !st.isReadyToOpen { continue }
+                }
+                results.append(ScannedPDFEntry(
+                    path: pathStr,
+                    mtime: item.mtime,
+                    fileSize: item.file_size,
+                    isPlaceholder: isPh
+                ))
+            }
+            return results
+        }
+        #endif
         var results: [ScannedPDFEntry] = []
         results.reserveCapacity(min(maxItems, 256))
         var visitedDirs: Set<DirIdentity> = []
