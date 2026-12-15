@@ -1,0 +1,45 @@
+Process:         MslProbe [39434]
+Path:            /private/tmp/*/MslProbe
+Load Address:    0x1028a8000
+Identifier:      MslProbe
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  zsh [39280]
+Target Type:     live task
+
+Date/Time:       2026-12-15 9:24:28.026 AM +0100
+Launch Time:     2026-12-15 9:24:21.986 AM +0100
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/heap
+
+Physical footprint:         83.3M
+Physical footprint (peak):  83.3M
+Idle exit:                  untracked
+----
+
+Process 39434: 5 zones
+
+All zones: 54009 nodes malloced - Sizes: 144KB[176] 48KB[441] 32KB[1] 20KB[5] 14KB[3] 12KB[7] 10KB[91] 8KB[17] 7KB[3] 6KB[1] 5KB[155] 4KB[25] 3.5KB[1128] 3KB[1797] 2.5KB[83] 2KB[97] 1.75KB[9] 1.5KB[96] 1.25KB[51] 1KB[21] 896[4] 768[161] 640[188] 512[94] 448[87] 384[91] 320[212] 256[2482] 224[258] 192[1796] 160[1320] 128[620] 112[318] 96[2714] 80[5562] 64[4162] 48[24203] 32[2184] 16[3346] 
+
+Found:  306 ObjC classes  104 Swift classes  20 C++ classes  127 CFTypes
+Derived 233 type names for non-objects from allocation backtraces
+
+-----------------------------------------------------------------------
+All zones: 54009 nodes (64170544 bytes)
+
+   COUNT      BYTES       AVG   CLASS_NAME                                        TYPE    BINARY
+   =====      =====       ===   ==========                                        ====    ======
+     176   25952256  147456.0   malloc in std::allocator<CGRect>::allocate_at_least[abi:fqe220106](unsigned long)  C++     CoreGraphics
+     435   21381120   49152.0   malloc in PageLayout::getOrderedLayout(NSMutableArray*, CGRect, id<CRCTLDDelegate>, objc_object<CRCTLDDelegate>)  C++     CoreGraphics
+       2        128      64.0   Swift.StringStorage                               Swift   libswiftCore.dylib
+       3        240      80.0   Swift.StringStorage                               Swift   libswiftCore.dylib
+       9        864      96.0   Swift.StringStorage                               Swift   libswiftCore.dylib
+       1        112     112.0   Swift.StringStorage                               Swift   libswiftCore.dylib
+     300      38400     128.0   Swift.StringStorage                               Swift   libswiftCore.dylib
+       4        640     160.0   Swift.StringStorage                               Swift   libswiftCore.dylib
+       1        192     192.0   Swift.StringStorage                               Swift   libswiftCore.dylib
+       1        256     256.0   Swift.StringStorage                               Swift   libswiftCore.dylib
+      60     153600    2560.0   Swift.StringStorage                               Swift   libswiftCore.dylib
+    1719    5280768    3072.0   Swift.StringStorage                               Swift   libswiftCore.dylib

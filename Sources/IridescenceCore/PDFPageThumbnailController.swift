@@ -378,7 +378,7 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
         }
 
         suppressPageChangeFeedback = true
-        pdfView?.go(to: page)
+        pdfView?.navigateCleanly(to: page)
         suppressPageChangeFeedback = false
     }
 

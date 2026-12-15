@@ -275,7 +275,7 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
         }
 
         if let page = doc.page(at: pageIdx) {
-            pdfView.go(to: page)
+            pdfView.navigateCleanly(to: page)
         }
     }
 

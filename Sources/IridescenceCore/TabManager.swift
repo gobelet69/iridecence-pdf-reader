@@ -36,6 +36,7 @@ public final class TabSession {
     private var _document: PDFDocument?
     public var pageIndex: Int
     public var scaleFactor: CGFloat
+    public var usesAutoScale: Bool
     public var isEdited: Bool
     public var mode: AppContentMode
     public var workspaceRoot: String?
@@ -78,6 +79,7 @@ public final class TabSession {
         document: PDFDocument?,
         pageIndex: Int = 0,
         scaleFactor: CGFloat = 1.0,
+        usesAutoScale: Bool = true,
         isEdited: Bool = false,
         mode: AppContentMode = .standaloneDocument,
         workspaceRoot: String? = nil,
@@ -88,6 +90,7 @@ public final class TabSession {
         self._document = document
         self.pageIndex = pageIndex
         self.scaleFactor = scaleFactor
+        self.usesAutoScale = usesAutoScale
         self.isEdited = isEdited
         self.mode = mode
         self.workspaceRoot = workspaceRoot

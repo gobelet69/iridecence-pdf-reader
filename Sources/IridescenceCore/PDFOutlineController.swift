@@ -258,7 +258,7 @@ public final class PDFOutlineController: NSObject, NSOutlineViewDataSource, NSOu
               let page = doc.page(at: node.pageIndex) else {
             return
         }
-        pdfView.go(to: page)
+        pdfView.navigateCleanly(to: page)
     }
 
     // MARK: - Context Menu
