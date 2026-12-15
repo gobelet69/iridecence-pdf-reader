@@ -1,0 +1,13 @@
+{
+  "profile_A_simple_read_median_ms" : 36.852708,
+  "profile_B_student_workflow_ms" : 859.00058300000001,
+  "profile_C_heavy_3_searches_ms" : 0.79325000000000001,
+  "profile_C_heavy_cold_index_ms" : 7357.8535410000004,
+  "profile_C_heavy_warm_reload_ms" : 47.164833999999999,
+  "profile_C_peak_phys_mb" : 188.86049652099609,
+  "profile_C_post_cold_phys_mb" : 148.07924652099609,
+  "profile_D_home_recovery_phys_mb" : 167.03237152099609,
+  "profile_D_sustained_reuse_ms" : 537.52687500000002,
+  "profile_E_pathological_ms" : 48.456125,
+  "stage" : "extreme2_p3base_r1"
+}

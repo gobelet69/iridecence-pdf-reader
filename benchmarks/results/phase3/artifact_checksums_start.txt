@@ -1,0 +1,10 @@
+timestamp=2026-12-15T14:40:13Z
+orig_repo_head=b7989c2
+orig_repo_dirty=0
+988a453742e1e96c2780bf99ed436fb1d26620724fea9ffa669dc7547846ba10  artifacts/baseline/Iridescence PDF Reader Baseline.app/Contents/MacOS/Iridescence
+3ee7ee85e7c5bc002e25421558224abd970a519df7c3b7d62bfe3aca56b19d08  artifacts/baseline/Iridescence PDF Reader Baseline.app/Contents/Info.plist
+70dedee0dc09c6523c7198648f17d79412187ec1398b94afa970af2343b4fc88  artifacts/extreme/Iridescence PDF Reader Extreme.app/Contents/MacOS/Iridescence
+cce7c6636ce8a5fca35dac9588f03c9ea88e30de78e4d812b9c486daeeba4812  artifacts/extreme/Iridescence PDF Reader Extreme.app/Contents/Info.plist
+2e799961f9d69d672b46c359fd7da5f74ba9eb149724e5609b64a1f2144a8058  artifacts/extreme-v2/Iridescence PDF Reader Extreme II.app/Contents/MacOS/Iridescence
+526e0c4522631419813aed29835f12ea6cce214bc070723f04e404903d63ecc2  artifacts/extreme-v2/Iridescence PDF Reader Extreme II.app/Contents/Helpers/IridescenceIndexer
+5407e8868a04fab34c0d3db54f831bc9eea196f4637d4c140d8bcb6f95a35076  artifacts/extreme-v2/Iridescence PDF Reader Extreme II.app/Contents/Info.plist
