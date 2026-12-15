@@ -11,6 +11,7 @@ public final class GlassTableRowView: NSTableRowView {
         didSet { if oldValue != marksActiveDocument { needsDisplay = true } }
     }
     var usesNeutralSelection = false
+    var usesActiveBezelSelection = false
 
     public var isHovered: Bool = false {
         didSet {
@@ -47,7 +48,7 @@ public final class GlassTableRowView: NSTableRowView {
     }
 
     public override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected, !marksActiveDocument, !usesNeutralSelection, bounds.width > 12, bounds.height > 4 else { return }
+        guard isSelected, !marksActiveDocument, !usesNeutralSelection, !usesActiveBezelSelection, bounds.width > 12, bounds.height > 4 else { return }
         ReaderAppearance.drawSelection(in: capsuleRect(), radius: UIConstants.radiusRow,
                                        emphasized: isEmphasized && window?.isKeyWindow == true)
     }
@@ -63,7 +64,7 @@ public final class GlassTableRowView: NSTableRowView {
                 NSColor.secondaryLabelColor.setStroke()
                 path.stroke()
             }
-        } else if marksActiveDocument {
+        } else if marksActiveDocument || (usesActiveBezelSelection && isSelected) {
             ReaderAppearance.drawActiveControl(in: inset, radius: 6, pixel: 1 / (window?.backingScaleFactor ?? 1))
         } else if isHovered && !isSelected {
             ReaderAppearance.drawHover(in: inset, radius: UIConstants.radiusRow)

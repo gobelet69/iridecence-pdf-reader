@@ -429,14 +429,24 @@ public final class MetadataBadge: NSView {
 
     public let label: NSTextField
     private let showsBackground: Bool
+    private let showsBorder: Bool
+    private let monospaced: Bool
     public var style: Style = .neutral {
         didSet { needsDisplay = true; updateTextColor() }
     }
 
-    public init(text: String = "", style: Style = .neutral, showsBackground: Bool = false) {
+    public init(
+        text: String = "",
+        style: Style = .neutral,
+        showsBackground: Bool = false,
+        showsBorder: Bool = false,
+        monospaced: Bool = false
+    ) {
         self.label = NSTextField(labelWithString: text)
         self.style = style
         self.showsBackground = showsBackground
+        self.showsBorder = showsBorder
+        self.monospaced = monospaced
         super.init(frame: .zero)
         self.translatesAutoresizingMaskIntoConstraints = false
         setupLabel()
@@ -449,14 +459,25 @@ public final class MetadataBadge: NSView {
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        if showsBackground {
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
+        if showsBorder {
+            let inset = bounds.insetBy(dx: pixel / 2, dy: pixel / 2)
+            let path = NSBezierPath(roundedRect: inset, xRadius: 5, yRadius: 5)
+            ReaderAppearance.activeTab.setFill()
+            path.fill()
+            ReaderAppearance.hairline.setStroke()
+            path.lineWidth = pixel
+            path.stroke()
+        } else if showsBackground {
             ReaderAppearance.neutralControlFill.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
         }
     }
 
     private func setupLabel() {
-        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        label.font = monospaced
+            ? .monospacedSystemFont(ofSize: 11, weight: .medium)
+            : .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         label.alignment = .center
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.required, for: .horizontal)

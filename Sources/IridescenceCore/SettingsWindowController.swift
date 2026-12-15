@@ -1,24 +1,467 @@
 import AppKit
 import Foundation
 
-/// Keep the selected tab readable across appearance changes without stealing keyboard focus.
+// MARK: - Settings UI Primitives
+
+/// Tab pill button in the Settings header with Reader-style active bezel, hover feedback, and custom icon+label layout.
 @MainActor
 private final class SettingsTabButton: NSButton {
     var isSelectedTab = false {
         didSet { needsDisplay = true }
     }
+    var tabSymbol: NSImage? {
+        didSet { needsDisplay = true }
+    }
+
+    private var hoverTrackingArea: NSTrackingArea?
+    private var isHovered = false {
+        didSet { if oldValue != isHovered { needsDisplay = true } }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setButtonType(.momentaryChange)
+        isBordered = false
+        focusRingType = .none
+        (cell as? NSButtonCell)?.highlightsBy = []
+        (cell as? NSButtonCell)?.showsStateBy = []
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
 
     override func draw(_ dirtyRect: NSRect) {
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
         if isSelectedTab {
-            ReaderAppearance.neutralControlFill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+            ReaderAppearance.drawActiveControl(in: bounds, radius: 8, pixel: pixel)
+        } else if isHovered {
+            ReaderAppearance.drawHover(in: bounds, radius: 8)
         }
-        super.draw(dirtyRect)
+
+        let tint: NSColor = isSelectedTab ? .labelColor : .secondaryLabelColor
+        let textAttr = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 11.0, weight: isSelectedTab ? .semibold : .medium),
+            .foregroundColor: tint
+        ])
+        let textSize = textAttr.size()
+
+        if let symbol = tabSymbol?.withSymbolConfiguration(.init(paletteColors: [tint])) ?? tabSymbol {
+            let iconSize = symbol.size
+            let spacing: CGFloat = 4.0
+            let totalHeight = iconSize.height + spacing + textSize.height
+            let topY = (bounds.height - totalHeight) / 2.0
+            let iconRect = NSRect(
+                x: (bounds.width - iconSize.width) / 2.0,
+                y: topY,
+                width: iconSize.width,
+                height: iconSize.height
+            )
+            symbol.draw(in: iconRect)
+            textAttr.draw(at: NSPoint(
+                x: (bounds.width - textSize.width) / 2.0,
+                y: topY + iconSize.height + spacing
+            ))
+        } else {
+            textAttr.draw(at: NSPoint(
+                x: (bounds.width - textSize.width) / 2.0,
+                y: (bounds.height - textSize.height) / 2.0
+            ))
+        }
     }
 }
 
+/// Monochrome capsule toggle switch backed by `NSButton` so accessibility and UI tests remain native.
+@MainActor
+private final class SettingsToggleSwitch: NSButton {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setButtonType(.toggle)
+        isBordered = false
+        title = ""
+        focusRingType = .none
+        setAccessibilityRole(.checkBox)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: 38, height: 22)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
+        let trackRect = bounds.insetBy(dx: 1, dy: 1)
+        guard trackRect.width > 4, trackRect.height > 4 else { return }
+
+        let isOn = (state == .on)
+        let radius = trackRect.height / 2
+        let trackPath = NSBezierPath(roundedRect: trackRect, xRadius: radius, yRadius: radius)
+
+        if isOn {
+            NSColor.labelColor.withAlphaComponent(0.28).setFill()
+        } else {
+            ReaderAppearance.railBezel.setFill()
+        }
+        trackPath.fill()
+
+        ReaderAppearance.hairline.setStroke()
+        trackPath.lineWidth = pixel
+        trackPath.stroke()
+
+        let knobInset: CGFloat = 2.5
+        let knobDiameter = trackRect.height - knobInset * 2
+        let knobX = isOn
+            ? trackRect.maxX - knobInset - knobDiameter
+            : trackRect.minX + knobInset
+        let knobRect = NSRect(
+            x: knobX,
+            y: trackRect.minY + knobInset,
+            width: knobDiameter,
+            height: knobDiameter
+        )
+
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowBlurRadius = 1.5
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
+        shadow.set()
+
+        (isOn ? NSColor.white : NSColor.secondaryLabelColor).setFill()
+        NSBezierPath(ovalIn: knobRect).fill()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+/// Monochrome segmented rail matching the sidebar / reader chrome (1px hairline rail + elevated anthracite active pill).
+@MainActor
+private final class MonochromeSegmentedControl: NSControl {
+    private let labels: [String]
+    private var hoveredSegment: Int = -1 {
+        didSet { if oldValue != hoveredSegment { needsDisplay = true } }
+    }
+    private var trackingArea: NSTrackingArea?
+
+    var selectedSegment: Int = 0 {
+        didSet {
+            let clamped = min(max(selectedSegment, 0), max(0, labels.count - 1))
+            if selectedSegment != clamped { selectedSegment = clamped }
+            needsDisplay = true
+        }
+    }
+
+    init(labels: [String], target: AnyObject?, action: Selector?) {
+        self.labels = labels
+        super.init(frame: .zero)
+        self.target = target
+        self.action = action
+        self.focusRingType = .none
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioGroup)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var segmentWidths: [CGFloat] {
+        let font = NSFont.systemFont(ofSize: 12.0, weight: .medium)
+        return labels.map { text in
+            let w = (text as NSString).size(withAttributes: [.font: font]).width
+            return ceil(w) + 20.0
+        }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let totalW = segmentWidths.reduce(0, +) + 4.0
+        return NSSize(width: totalW, height: 28.0)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        hoveredSegment = segmentIndex(at: pt)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hoveredSegment = -1
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        let idx = segmentIndex(at: pt)
+        if idx >= 0, idx != selectedSegment {
+            selectedSegment = idx
+            if let action {
+                _ = sendAction(action, to: target)
+            }
+        }
+    }
+
+    private func segmentRects() -> [NSRect] {
+        let widths = segmentWidths
+        let inner = bounds.insetBy(dx: 2, dy: 2)
+        var x = inner.minX
+        var rects: [NSRect] = []
+        for w in widths {
+            rects.append(NSRect(x: x, y: inner.minY, width: w, height: inner.height))
+            x += w
+        }
+        return rects
+    }
+
+    private func segmentIndex(at point: NSPoint) -> Int {
+        for (idx, rect) in segmentRects().enumerated() {
+            if rect.contains(point) { return idx }
+        }
+        return -1
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
+        let railRect = bounds.insetBy(dx: pixel / 2, dy: pixel / 2)
+        let railPath = NSBezierPath(roundedRect: railRect, xRadius: 7, yRadius: 7)
+        ReaderAppearance.railBezel.setFill()
+        railPath.fill()
+        ReaderAppearance.hairline.setStroke()
+        railPath.lineWidth = pixel
+        railPath.stroke()
+
+        let rects = segmentRects()
+        for (idx, rect) in rects.enumerated() {
+            let isSelected = (idx == selectedSegment)
+            if isSelected {
+                ReaderAppearance.drawActiveControl(in: rect, radius: 5, pixel: pixel)
+            } else if idx == hoveredSegment {
+                ReaderAppearance.drawHover(in: rect, radius: 5)
+            }
+
+            let font = NSFont.systemFont(ofSize: 12.0, weight: isSelected ? .medium : .regular)
+            let color: NSColor = isSelected ? .labelColor : .secondaryLabelColor
+            let attr = NSAttributedString(string: labels[idx], attributes: [
+                .font: font,
+                .foregroundColor: color
+            ])
+            let size = attr.size()
+            attr.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
+        }
+    }
+}
+
+/// Monochrome action button matching sidebar/toolbar controls (elevated anthracite + 1px hairline border).
+@MainActor
+private final class MonochromeActionButton: NSButton {
+    private var hoverTrackingArea: NSTrackingArea?
+    private var isHovered = false {
+        didSet { if oldValue != isHovered { needsDisplay = true } }
+    }
+
+    init(title: String, target: AnyObject?, action: Selector?) {
+        super.init(frame: .zero)
+        self.title = title
+        self.target = target
+        self.action = action
+        self.isBordered = false
+        self.setButtonType(.momentaryChange)
+        self.font = .systemFont(ofSize: 12.0, weight: .medium)
+        self.contentTintColor = .labelColor
+        self.focusRingType = .none
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: base.width + 24.0, height: 28.0)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
+        ReaderAppearance.drawActiveControl(in: bounds, radius: 6.5, pixel: pixel)
+        if isHighlighted {
+            NSColor.labelColor.withAlphaComponent(0.10).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
+        } else if isHovered {
+            ReaderAppearance.drawHover(in: bounds.insetBy(dx: 1, dy: 1), radius: 6)
+        }
+
+        let attr = NSAttributedString(string: title, attributes: [
+            .font: font ?? NSFont.systemFont(ofSize: 12.0, weight: .medium),
+            .foregroundColor: NSColor.labelColor
+        ])
+        let size = attr.size()
+        attr.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+    }
+}
+
+/// Rounded dark graphite surface card grouping related settings rows with 1px hairline borders.
+@MainActor
+private final class SettingsCardView: NSView {
+    private let stack = NSStackView()
+    private var separatorLines: [NSView] = []
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor)
+        ])
+        refreshSurfaceColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshSurfaceColors()
+    }
+
+    private func refreshSurfaceColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = ReaderAppearance.panel.withAlphaComponent(0.75).cgColor
+            layer?.borderColor = ReaderAppearance.hairline.cgColor
+            for line in separatorLines {
+                line.layer?.backgroundColor = ReaderAppearance.hairline.cgColor
+            }
+        }
+    }
+
+    func addRow(_ row: NSView, isLast: Bool) {
+        row.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        if !isLast {
+            let dividerContainer = NSView()
+            dividerContainer.translatesAutoresizingMaskIntoConstraints = false
+            let line = NSView()
+            line.wantsLayer = true
+            line.translatesAutoresizingMaskIntoConstraints = false
+            dividerContainer.addSubview(line)
+            separatorLines.append(line)
+            NSLayoutConstraint.activate([
+                dividerContainer.heightAnchor.constraint(equalToConstant: 1),
+                line.leadingAnchor.constraint(equalTo: dividerContainer.leadingAnchor, constant: 14),
+                line.trailingAnchor.constraint(equalTo: dividerContainer.trailingAnchor, constant: -14),
+                line.topAnchor.constraint(equalTo: dividerContainer.topAnchor),
+                line.bottomAnchor.constraint(equalTo: dividerContainer.bottomAnchor)
+            ])
+            stack.addArrangedSubview(dividerContainer)
+            dividerContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            refreshSurfaceColors()
+        }
+    }
+}
+
+/// Adaptive subtle footer surface matching the Command Palette footer treatment.
+@MainActor
+private final class SettingsFooterView: NSView {
+    private let topBorder = NSView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        topBorder.wantsLayer = true
+        topBorder.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(topBorder)
+        NSLayoutConstraint.activate([
+            topBorder.topAnchor.constraint(equalTo: topAnchor),
+            topBorder.leadingAnchor.constraint(equalTo: leadingAnchor),
+            topBorder.trailingAnchor.constraint(equalTo: trailingAnchor),
+            topBorder.heightAnchor.constraint(equalToConstant: 1)
+        ])
+        refreshColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshColors()
+    }
+
+    private func refreshColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = ReaderAppearance.canvas.withAlphaComponent(0.55).cgColor
+            topBorder.layer?.backgroundColor = ReaderAppearance.hairline.cgColor
+        }
+    }
+}
+
+// MARK: - SettingsWindowController
+
 /// Native 5-tab macOS Settings window (`General`, `Reading`, `Workspace`, `Appearance`, `Advanced`)
-/// with vertical icon-above-label tab pills, live `SettingsManager` synchronization, and `Restore Defaults`.
+/// styled with the Iridescence monochrome graphite design system, live `SettingsManager` synchronization, and `Restore Defaults`.
 @MainActor
 public final class SettingsWindowController: NSObject {
     public static let shared = SettingsWindowController()
@@ -37,9 +480,9 @@ public final class SettingsWindowController: NSObject {
     private var chkReopenClosed: NSButton?
     private var chkOpenNewTab: NSButton?
 
-    private var segDisplayMode: NSSegmentedControl?
-    private var segZoomMode: NSSegmentedControl?
-    private var segHighlightColor: NSSegmentedControl?
+    private var segDisplayMode: MonochromeSegmentedControl?
+    private var segZoomMode: MonochromeSegmentedControl?
+    private var segHighlightColor: MonochromeSegmentedControl?
     private var chkRestorePos: NSButton?
 
     private var chkAutoReveal: NSButton?
@@ -48,8 +491,7 @@ public final class SettingsWindowController: NSObject {
     private var chkRestoreWorkspaceDocument: NSButton?
     private var chkRestoreWorkspaceTabs: NSButton?
 
-    private var segAppearance: NSSegmentedControl?
-    private var chkLiquidGlass: NSButton?
+    private var segAppearance: MonochromeSegmentedControl?
 
     private var chkAutoCopyOcr: NSButton?
 
@@ -72,7 +514,7 @@ public final class SettingsWindowController: NSObject {
     }
 
     private func buildWindow() {
-        let rect = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let rect = NSRect(x: 0, y: 0, width: 640, height: 468)
         let win = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -92,11 +534,11 @@ public final class SettingsWindowController: NSObject {
         rootEffect.state = .followsWindowActiveState
         rootEffect.autoresizingMask = [.width, .height]
 
-        // Top tab bar with vertical icon-above-label pills
+        // Top tab bar with 5 equal icon-above-label pills
         let tabBar = NSStackView()
         tabBar.orientation = .horizontal
         tabBar.distribution = .fillEqually
-        tabBar.spacing = 8.0
+        tabBar.spacing = 6.0
         tabBar.translatesAutoresizingMaskIntoConstraints = false
 
         let tabDefs: [(title: String, symbol: String)] = [
@@ -113,44 +555,47 @@ public final class SettingsWindowController: NSObject {
             btn.title = def.title
             btn.target = self
             btn.action = #selector(tabButtonClicked(_:))
-            btn.setButtonType(.momentaryPushIn)
             btn.setAccessibilityLabel(def.title)
             btn.setAccessibilityIdentifier("settings.tab.\(idx)")
             btn.tag = idx
-            btn.bezelStyle = .recessed
-            btn.isBordered = false
-            btn.imagePosition = .imageAbove
-            btn.font = .systemFont(ofSize: 11.0, weight: .medium)
             if let img = NSImage(systemSymbolName: def.symbol, accessibilityDescription: def.title) {
-                let cfg = NSImage.SymbolConfiguration(pointSize: 16.0, weight: .medium)
-                let symbol = img.withSymbolConfiguration(cfg) ?? img
-                symbol.isTemplate = true
-                btn.image = symbol
+                let cfg = NSImage.SymbolConfiguration(pointSize: 15.5, weight: .medium)
+                btn.tabSymbol = img.withSymbolConfiguration(cfg) ?? img
             }
             btn.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
-                btn.heightAnchor.constraint(equalToConstant: 48.0),
-                btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 84.0)
+                btn.heightAnchor.constraint(equalToConstant: 54.0),
+                btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 88.0)
             ])
             tabButtons.append(btn)
             tabBar.addArrangedSubview(btn)
         }
 
-        let divider = NSBox()
-        divider.boxType = .separator
+        let divider = NSView()
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = ReaderAppearance.hairline.cgColor
         divider.translatesAutoresizingMaskIntoConstraints = false
 
         let contentHost = NSView()
         contentHost.translatesAutoresizingMaskIntoConstraints = false
 
-        let footerDivider = NSBox()
-        footerDivider.boxType = .separator
-        footerDivider.translatesAutoresizingMaskIntoConstraints = false
+        let footerBar = SettingsFooterView()
+        footerBar.translatesAutoresizingMaskIntoConstraints = false
 
-        let restoreBtn = NSButton(title: "Restore Defaults", target: self, action: #selector(restoreDefaultsClicked(_:)))
-        restoreBtn.bezelStyle = .rounded
-        restoreBtn.controlSize = .small
+        let footerHint = NSTextField(labelWithString: "Changes apply immediately")
+        footerHint.font = .systemFont(ofSize: 11.5, weight: .regular)
+        footerHint.textColor = .tertiaryLabelColor
+        footerHint.translatesAutoresizingMaskIntoConstraints = false
+
+        let restoreBtn = MonochromeActionButton(
+            title: "Restore Defaults",
+            target: self,
+            action: #selector(restoreDefaultsClicked(_:))
+        )
         restoreBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        footerBar.addSubview(footerHint)
+        footerBar.addSubview(restoreBtn)
 
         tabPanes = [
             buildGeneralPane(),
@@ -164,21 +609,20 @@ public final class SettingsWindowController: NSObject {
             pane.translatesAutoresizingMaskIntoConstraints = false
             contentHost.addSubview(pane)
             NSLayoutConstraint.activate([
-                pane.topAnchor.constraint(equalTo: contentHost.topAnchor, constant: 24.0),
-                pane.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor, constant: 32.0),
-                pane.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor, constant: -32.0),
-                pane.bottomAnchor.constraint(lessThanOrEqualTo: contentHost.bottomAnchor, constant: -12.0)
+                pane.topAnchor.constraint(equalTo: contentHost.topAnchor, constant: 20.0),
+                pane.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor, constant: 24.0),
+                pane.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor, constant: -24.0),
+                pane.bottomAnchor.constraint(lessThanOrEqualTo: contentHost.bottomAnchor, constant: -14.0)
             ])
         }
 
         rootEffect.addSubview(tabBar)
         rootEffect.addSubview(divider)
         rootEffect.addSubview(contentHost)
-        rootEffect.addSubview(footerDivider)
-        rootEffect.addSubview(restoreBtn)
+        rootEffect.addSubview(footerBar)
 
         NSLayoutConstraint.activate([
-            tabBar.topAnchor.constraint(equalTo: rootEffect.topAnchor, constant: 40.0),
+            tabBar.topAnchor.constraint(equalTo: rootEffect.topAnchor, constant: 42.0),
             tabBar.centerXAnchor.constraint(equalTo: rootEffect.centerXAnchor),
 
             divider.topAnchor.constraint(equalTo: tabBar.bottomAnchor, constant: 10.0),
@@ -189,15 +633,18 @@ public final class SettingsWindowController: NSObject {
             contentHost.topAnchor.constraint(equalTo: divider.bottomAnchor),
             contentHost.leadingAnchor.constraint(equalTo: rootEffect.leadingAnchor),
             contentHost.trailingAnchor.constraint(equalTo: rootEffect.trailingAnchor),
-            contentHost.bottomAnchor.constraint(equalTo: footerDivider.topAnchor),
+            contentHost.bottomAnchor.constraint(equalTo: footerBar.topAnchor),
 
-            footerDivider.leadingAnchor.constraint(equalTo: rootEffect.leadingAnchor),
-            footerDivider.trailingAnchor.constraint(equalTo: rootEffect.trailingAnchor),
-            footerDivider.bottomAnchor.constraint(equalTo: rootEffect.bottomAnchor, constant: -44.0),
-            footerDivider.heightAnchor.constraint(equalToConstant: 1.0),
+            footerBar.leadingAnchor.constraint(equalTo: rootEffect.leadingAnchor),
+            footerBar.trailingAnchor.constraint(equalTo: rootEffect.trailingAnchor),
+            footerBar.bottomAnchor.constraint(equalTo: rootEffect.bottomAnchor),
+            footerBar.heightAnchor.constraint(equalToConstant: 48.0),
 
-            restoreBtn.trailingAnchor.constraint(equalTo: rootEffect.trailingAnchor, constant: -20.0),
-            restoreBtn.bottomAnchor.constraint(equalTo: rootEffect.bottomAnchor, constant: -12.0)
+            footerHint.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor, constant: 24.0),
+            footerHint.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor),
+
+            restoreBtn.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -20.0),
+            restoreBtn.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor)
         ])
 
         win.contentView = rootEffect
@@ -224,173 +671,215 @@ public final class SettingsWindowController: NSObject {
         selectTab(index: sender.tag)
     }
 
-    // MARK: - Tab Pane Builders
-
-    private func makeCheckbox(_ title: String) -> NSButton {
-        let button = NSButton(title: title, target: self, action: #selector(settingChanged(_:)))
-        button.setButtonType(.toggle)
-        button.isBordered = false
-        button.imagePosition = .imageLeading
-        button.alignment = .natural
-        button.image = NSImage(systemSymbolName: "square", accessibilityDescription: nil)
-        button.alternateImage = NSImage(systemSymbolName: "checkmark.square", accessibilityDescription: nil)
-        button.contentTintColor = .labelColor
-        button.setAccessibilityRole(.checkBox)
-        button.setAccessibilityLabel(title)
-        return button
-    }
+    // MARK: - Row & Section Builders
 
     private func makeSectionHeader(_ title: String) -> NSTextField {
         let lbl = NSTextField(labelWithString: title)
-        lbl.font = .systemFont(ofSize: 13.0, weight: .semibold)
-        lbl.textColor = .labelColor
+        lbl.font = .systemFont(ofSize: 12.0, weight: .semibold)
+        lbl.textColor = .secondaryLabelColor
         return lbl
     }
 
     private func makeDescriptionLabel(_ text: String) -> NSTextField {
         let lbl = NSTextField(wrappingLabelWithString: text)
         lbl.font = .systemFont(ofSize: 11.5, weight: .regular)
-        lbl.textColor = .secondaryLabelColor
-        lbl.preferredMaxLayoutWidth = 440.0
+        lbl.textColor = .tertiaryLabelColor
+        lbl.preferredMaxLayoutWidth = 560.0
         return lbl
     }
 
-    private func buildGeneralPane() -> NSView {
+    private func makeToggleRow(_ title: String) -> (row: NSView, button: NSButton) {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLbl = NSTextField(labelWithString: title)
+        titleLbl.font = .systemFont(ofSize: 13.0, weight: .regular)
+        titleLbl.textColor = .labelColor
+        titleLbl.lineBreakMode = .byTruncatingTail
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        let toggle = SettingsToggleSwitch(frame: .zero)
+        toggle.target = self
+        toggle.action = #selector(settingChanged(_:))
+        toggle.setAccessibilityIdentifier(title)
+        toggle.setAccessibilityLabel(title)
+        toggle.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(titleLbl)
+        row.addSubview(toggle)
+
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 42.0),
+            titleLbl.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14.0),
+            titleLbl.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -12.0),
+            titleLbl.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+
+            toggle.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14.0),
+            toggle.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+
+        return (row, toggle)
+    }
+
+    private func makeControlRow(_ title: String, control: NSView) -> NSView {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLbl = NSTextField(labelWithString: title)
+        titleLbl.font = .systemFont(ofSize: 13.0, weight: .regular)
+        titleLbl.textColor = .labelColor
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        control.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(titleLbl)
+        row.addSubview(control)
+
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 44.0),
+            titleLbl.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14.0),
+            titleLbl.trailingAnchor.constraint(lessThanOrEqualTo: control.leadingAnchor, constant: -12.0),
+            titleLbl.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+
+            control.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14.0),
+            control.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+
+        return row
+    }
+
+    private func makeCard(rows: [NSView]) -> SettingsCardView {
+        let card = SettingsCardView(frame: .zero)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        for (idx, row) in rows.enumerated() {
+            card.addRow(row, isLast: idx == rows.count - 1)
+        }
+        return card
+    }
+
+    private func makePaneStack() -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12.0
+        stack.spacing = 10.0
+        return stack
+    }
 
+    // MARK: - Tab Pane Builders
+
+    private func buildGeneralPane() -> NSView {
+        let stack = makePaneStack()
         stack.addArrangedSubview(makeSectionHeader("Startup & Documents"))
 
-        let c1 = makeCheckbox("Restore previous session on launch")
-        let c2 = makeCheckbox("Remember recent files and workspaces")
-        let c3 = makeCheckbox("Allow reopening recently closed tabs (⇧⌘T)")
-        let c4 = makeCheckbox("Open documents in a new tab by default")
+        let r1 = makeToggleRow("Restore previous session on launch")
+        let r2 = makeToggleRow("Remember recent files and workspaces")
+        let r3 = makeToggleRow("Allow reopening recently closed tabs (⇧⌘T)")
+        let r4 = makeToggleRow("Open documents in a new tab by default")
 
-        chkRestoreSession = c1
-        chkRememberRecents = c2
-        chkReopenClosed = c3
-        chkOpenNewTab = c4
+        chkRestoreSession = r1.button
+        chkRememberRecents = r2.button
+        chkReopenClosed = r3.button
+        chkOpenNewTab = r4.button
 
-        stack.addArrangedSubview(c1)
-        stack.addArrangedSubview(c2)
-        stack.addArrangedSubview(c3)
-        stack.addArrangedSubview(c4)
+        let card = makeCard(rows: [r1.row, r2.row, r3.row, r4.row])
+        stack.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
         stack.addArrangedSubview(makeDescriptionLabel("Workspace reopening and tab restoration can be configured in Workspace."))
         return stack
     }
 
     private func buildReadingPane() -> NSView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12.0
-
+        let stack = makePaneStack()
         stack.addArrangedSubview(makeSectionHeader("Default PDF Layout & Markup"))
 
-        let dmRow = NSStackView()
-        dmRow.orientation = .horizontal
-        dmRow.spacing = 12.0
-        dmRow.addArrangedSubview(NSTextField(labelWithString: "Default Display Mode:"))
-        let segDM = NSSegmentedControl(labels: ["Single Page", "Continuous", "Two-Up"], trackingMode: .selectOne, target: self, action: #selector(settingChanged(_:)))
+        let segDM = MonochromeSegmentedControl(labels: ["Single Page", "Continuous", "Two-Up"], target: self, action: #selector(settingChanged(_:)))
         segDisplayMode = segDM
-        dmRow.addArrangedSubview(segDM)
-        stack.addArrangedSubview(dmRow)
+        let dmRow = makeControlRow("Default Display Mode", control: segDM)
 
-        let zmRow = NSStackView()
-        zmRow.orientation = .horizontal
-        zmRow.spacing = 12.0
-        zmRow.addArrangedSubview(NSTextField(labelWithString: "Default Zoom:"))
-        let segZM = NSSegmentedControl(labels: ["Fit Width", "Actual Size (100%)"], trackingMode: .selectOne, target: self, action: #selector(settingChanged(_:)))
+        let segZM = MonochromeSegmentedControl(labels: ["Fit Width", "Actual Size (100%)"], target: self, action: #selector(settingChanged(_:)))
         segZoomMode = segZM
-        zmRow.addArrangedSubview(segZM)
-        stack.addArrangedSubview(zmRow)
+        let zmRow = makeControlRow("Default Zoom", control: segZM)
 
-        let hlRow = NSStackView()
-        hlRow.orientation = .horizontal
-        hlRow.spacing = 12.0
-        hlRow.addArrangedSubview(NSTextField(labelWithString: "Highlight Color:"))
-        let segHL = NSSegmentedControl(labels: ["Yellow", "Green", "Blue", "Pink", "Orange"], trackingMode: .selectOne, target: self, action: #selector(settingChanged(_:)))
+        let segHL = MonochromeSegmentedControl(labels: ["Yellow", "Green", "Blue", "Pink", "Orange"], target: self, action: #selector(settingChanged(_:)))
         segHighlightColor = segHL
-        hlRow.addArrangedSubview(segHL)
-        stack.addArrangedSubview(hlRow)
+        let hlRow = makeControlRow("Highlight Color", control: segHL)
 
-        let cPos = makeCheckbox("Restore last reading page and zoom factor per document")
-        chkRestorePos = cPos
-        stack.addArrangedSubview(cPos)
+        let rPos = makeToggleRow("Restore last reading page and zoom factor per document")
+        chkRestorePos = rPos.button
+
+        let card = makeCard(rows: [dmRow, zmRow, hlRow, rPos.row])
+        stack.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         return stack
     }
 
     private func buildWorkspacePane() -> NSView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12.0
-
+        let stack = makePaneStack()
         stack.addArrangedSubview(makeSectionHeader("Workspace Explorer & Indexing"))
 
-        let c1 = makeCheckbox("Automatically reveal active PDF in Workspace sidebar")
-        let c2 = makeCheckbox("Show hidden files and dot-directories in Explorer")
-        let c3 = makeCheckbox("Index workspace PDFs for text search")
-        let c4 = makeCheckbox("Reopen the last PDF in each workspace")
-        let c5 = makeCheckbox("Restore previously open workspace tabs")
-        chkRestoreWorkspaceDocument = c4
-        chkRestoreWorkspaceTabs = c5
+        let r1 = makeToggleRow("Automatically reveal active PDF in Workspace sidebar")
+        let r2 = makeToggleRow("Show hidden files and dot-directories in Explorer")
+        let r3 = makeToggleRow("Index workspace PDFs for text search")
 
-        chkAutoReveal = c1
-        chkShowHidden = c2
-        chkDeepSearch = c3
+        chkAutoReveal = r1.button
+        chkShowHidden = r2.button
+        chkDeepSearch = r3.button
 
-        stack.addArrangedSubview(c1)
-        stack.addArrangedSubview(c2)
-        stack.addArrangedSubview(c3)
-        stack.addArrangedSubview(c4)
-        stack.addArrangedSubview(c5)
+        let explorerCard = makeCard(rows: [r1.row, r2.row, r3.row])
+        stack.addArrangedSubview(explorerCard)
+        explorerCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        stack.setCustomSpacing(16.0, after: explorerCard)
+        stack.addArrangedSubview(makeSectionHeader("Session Restoration"))
+
+        let r4 = makeToggleRow("Reopen the last PDF in each workspace")
+        let r5 = makeToggleRow("Restore previously open workspace tabs")
+        chkRestoreWorkspaceDocument = r4.button
+        chkRestoreWorkspaceTabs = r5.button
+
+        let sessionCard = makeCard(rows: [r4.row, r5.row])
+        stack.addArrangedSubview(sessionCard)
+        sessionCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
         stack.addArrangedSubview(makeDescriptionLabel("Search results appear as PDFs are indexed in the background."))
         return stack
     }
 
     private func buildAppearancePane() -> NSView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12.0
+        let stack = makePaneStack()
+        stack.addArrangedSubview(makeSectionHeader("Theme"))
 
-        stack.addArrangedSubview(makeSectionHeader("Theme & Liquid Glass Materials"))
-
-        let appRow = NSStackView()
-        appRow.orientation = .horizontal
-        appRow.spacing = 12.0
-        appRow.addArrangedSubview(NSTextField(labelWithString: "Appearance:"))
-        let segApp = NSSegmentedControl(labels: ["System", "Light", "Dark"], trackingMode: .selectOne, target: self, action: #selector(settingChanged(_:)))
+        let segApp = MonochromeSegmentedControl(labels: ["System", "Light", "Dark"], target: self, action: #selector(settingChanged(_:)))
         segAppearance = segApp
-        appRow.addArrangedSubview(segApp)
-        stack.addArrangedSubview(appRow)
+        let appRow = makeControlRow("Appearance", control: segApp)
 
-        let cGlass = makeCheckbox("Enable native Liquid Glass translucency in sidebars and panels")
-        chkLiquidGlass = cGlass
-        stack.addArrangedSubview(cGlass)
-        stack.addArrangedSubview(makeDescriptionLabel("Automatically respects macOS Reduce Transparency and Increase Contrast accessibility settings."))
+        let card = makeCard(rows: [appRow])
+        stack.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
         return stack
     }
 
     private func buildAdvancedPane() -> NSView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12.0
-
+        let stack = makePaneStack()
         stack.addArrangedSubview(makeSectionHeader("Vision OCR & Diagnostics"))
 
-        let cOcr = makeCheckbox("Automatically copy extracted OCR text to clipboard")
-        chkAutoCopyOcr = cOcr
-        stack.addArrangedSubview(cOcr)
+        let rOcr = makeToggleRow("Automatically copy extracted OCR text to clipboard")
+        chkAutoCopyOcr = rOcr.button
 
-        let clearCacheBtn = NSButton(title: "Clear Workspace Search Index Cache", target: self, action: #selector(clearIndexCacheClicked(_:)))
-        clearCacheBtn.bezelStyle = .rounded
-        stack.addArrangedSubview(clearCacheBtn)
+        let clearCacheBtn = MonochromeActionButton(
+            title: "Clear Cache",
+            target: self,
+            action: #selector(clearIndexCacheClicked(_:))
+        )
+        let cacheRow = makeControlRow("Workspace Search Index Cache", control: clearCacheBtn)
+
+        let card = makeCard(rows: [rOcr.row, cacheRow])
+        stack.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
         stack.addArrangedSubview(makeDescriptionLabel("Safety Invariant: /Documents/MASTER read-only protection is permanently active."))
         return stack
     }
@@ -416,7 +905,6 @@ public final class SettingsWindowController: NSObject {
         chkRestoreWorkspaceTabs?.state = s.restoreWorkspaceTabs ? .on : .off
 
         segAppearance?.selectedSegment = s.appearanceMode
-        chkLiquidGlass?.state = s.liquidGlass ? .on : .off
         chkAutoCopyOcr?.state = s.autoCopyOcr ? .on : .off
     }
 
@@ -440,7 +928,6 @@ public final class SettingsWindowController: NSObject {
         if let c = chkRestoreWorkspaceTabs { s.restoreWorkspaceTabs = (c.state == .on) }
 
         if let seg = segAppearance, seg.selectedSegment >= 0 { s.appearanceMode = seg.selectedSegment }
-        if let c = chkLiquidGlass { s.liquidGlass = (c.state == .on) }
         if let c = chkAutoCopyOcr { s.autoCopyOcr = (c.state == .on) }
 
         s.applySavedAppearance()
