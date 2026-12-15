@@ -32,6 +32,10 @@ public final class PDFOutlineController: NSObject, NSOutlineViewDataSource, NSOu
 
     private let hoverCoordinator = HoverCoordinator()
     private var isSyncingPage = false
+    private static let rowReuseID = NSUserInterfaceItemIdentifier("OutlineRowView")
+    private static let cellReuseID = NSUserInterfaceItemIdentifier("OutlineCellView")
+    private static let topLevelFont = NSFont.systemFont(ofSize: 12.0, weight: .semibold)
+    private static let leafFont = NSFont.systemFont(ofSize: 12.0, weight: .regular)
 
     public init(pdfView: PDFView?) {
         self.pdfView = pdfView
@@ -207,49 +211,32 @@ public final class PDFOutlineController: NSObject, NSOutlineViewDataSource, NSOu
     }
 
     public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        let rowView = GlassTableRowView()
-        let idx = outlineView.row(forItem: item)
-        if idx >= 0 && idx == hoverCoordinator.currentRow {
-            rowView.isHovered = true
+        let rowView: GlassTableRowView
+        if let reused = outlineView.makeView(withIdentifier: Self.rowReuseID, owner: self) as? GlassTableRowView {
+            rowView = reused
+        } else {
+            rowView = GlassTableRowView()
+            rowView.identifier = Self.rowReuseID
         }
+        let idx = outlineView.row(forItem: item)
+        rowView.isHovered = (idx >= 0 && idx == hoverCoordinator.currentRow)
         return rowView
     }
 
     public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? OutlineNodeItem else { return nil }
 
-        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: 28))
+        let cell: OutlineCellView
+        if let reused = outlineView.makeView(withIdentifier: Self.cellReuseID, owner: self) as? OutlineCellView {
+            cell = reused
+        } else {
+            cell = OutlineCellView(frame: NSRect(x: 0, y: 0, width: 210, height: 28))
+            cell.identifier = Self.cellReuseID
+        }
         let isTopLevel = !node.children.isEmpty
-
-        let titleField = NSTextField(labelWithString: node.title)
-        titleField.font = .systemFont(ofSize: 12.0, weight: isTopLevel ? .semibold : .regular)
-        titleField.textColor = .labelColor
-        titleField.lineBreakMode = .byTruncatingTail
-        titleField.maximumNumberOfLines = 1
-        titleField.usesSingleLineMode = true
-        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleField.translatesAutoresizingMaskIntoConstraints = false
-
-        let pageBadge = NSTextField(labelWithString: "\(node.pageIndex + 1)")
-        pageBadge.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-        pageBadge.textColor = .tertiaryLabelColor
-        pageBadge.alignment = .right
-        pageBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
-        pageBadge.setContentHuggingPriority(.required, for: .horizontal)
-        pageBadge.translatesAutoresizingMaskIntoConstraints = false
-
-        cell.addSubview(titleField)
-        cell.addSubview(pageBadge)
-
-        NSLayoutConstraint.activate([
-            titleField.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6.0),
-            titleField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            titleField.trailingAnchor.constraint(lessThanOrEqualTo: pageBadge.leadingAnchor, constant: -6.0),
-
-            pageBadge.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -12.0),
-            pageBadge.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
-        ])
-
+        cell.titleField.font = isTopLevel ? Self.topLevelFont : Self.leafFont
+        cell.titleField.stringValue = node.title
+        cell.pageBadge.stringValue = "\(node.pageIndex + 1)"
         return cell
     }
 
@@ -271,7 +258,7 @@ public final class PDFOutlineController: NSObject, NSOutlineViewDataSource, NSOu
               let page = doc.page(at: node.pageIndex) else {
             return
         }
-        pdfView.go(to: page)
+        pdfView.navigateCleanly(to: page)
     }
 
     // MARK: - Context Menu
@@ -307,5 +294,45 @@ public final class PDFOutlineController: NSObject, NSOutlineViewDataSource, NSOu
 
     @objc public func mouseExited(with event: NSEvent) {
         hoverCoordinator.clear(in: outlineView)
+    }
+}
+
+@MainActor
+private final class OutlineCellView: NSView {
+    let titleField = NSTextField(labelWithString: "")
+    let pageBadge = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        titleField.textColor = .labelColor
+        titleField.lineBreakMode = .byTruncatingTail
+        titleField.maximumNumberOfLines = 1
+        titleField.usesSingleLineMode = true
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleField.translatesAutoresizingMaskIntoConstraints = false
+
+        pageBadge.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        pageBadge.textColor = .tertiaryLabelColor
+        pageBadge.alignment = .right
+        pageBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pageBadge.setContentHuggingPriority(.required, for: .horizontal)
+        pageBadge.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(titleField)
+        addSubview(pageBadge)
+
+        NSLayoutConstraint.activate([
+            titleField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6.0),
+            titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleField.trailingAnchor.constraint(lessThanOrEqualTo: pageBadge.leadingAnchor, constant: -6.0),
+
+            pageBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12.0),
+            pageBadge.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 }

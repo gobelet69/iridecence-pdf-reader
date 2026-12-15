@@ -125,7 +125,10 @@ struct ReaderOpenRequest {
             fileURL = local
             requiresConfirmation = true
         } else {
-            guard components.scheme == "iridescence-reader", components.host == "open",
+            guard components.scheme == "iridescence-reader"
+                    || components.scheme == "iridescence-reader-extreme"
+                    || components.scheme == "iridescence-reader-extreme2",
+                  components.host == "open",
                   components.path.isEmpty || components.path == "/", components.fragment == nil,
                   let items = components.queryItems, items.count == 2,
                   let pathItem = items.first(where: { $0.name == "path" }), let path = pathItem.value,
@@ -249,6 +252,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var isNavigatingHistory = false
     private var pendingOpenURLs: [URL] = []
     private var pendingPDFSaves: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
 
     public override init() {
         super.init()
@@ -280,8 +284,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             }
         }
 
-        // Trigger automated Visual QA suites when environment variables are present
+        // Trigger automated Visual QA or launch benchmark suites when environment variables are present
         let env = ProcessInfo.processInfo.environment
+        if env["IRIDESCENCE_LAUNCH_BENCH_EXIT"] != nil {
+            DispatchQueue.main.async {
+                exit(0)
+            }
+            return
+        }
         if env["IRIDESCENCE_SWIFT_VISUAL_QA"] != nil {
             VisualQAHarness.runComplete22StateSwiftVisualQA(app: self)
         } else if env["IRIDESCENCE_QA_FIX_SUITE"] != nil {
@@ -559,7 +569,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         splitViewController.splitView = readerSplit
         for pane in [explorerSplitItem, readerSplitItem, inspectorSplitItem] {
             pane?.titlebarSeparatorStyle = .none
-            if #available(macOS 26.0, *) { pane?.automaticallyAdjustsSafeAreaInsets = false }
+            pane?.automaticallyAdjustsSafeAreaInsets = false
         }
         splitViewController.addSplitViewItem(explorerSplitItem)
         splitViewController.addSplitViewItem(readerSplitItem)
@@ -590,6 +600,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         showHomeScreen(nil)
         WindowGeometry.sanitizeWindow(window, kind: .home)
         window.makeKeyAndOrderFront(nil)
+
+        if memoryPressureSource == nil {
+            let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+            source.setEventHandler { [weak self] in
+                guard let self else { return }
+                let evicted = self.tabManager.evictInactiveCleanDocuments(keepingActive: true)
+                self.pdfPageThumbnailController.clearCache()
+                OCRService.releaseScratchBuffer()
+                if evicted > 0 {
+                    AppLogger.shared.log(.pdf, "Memory pressure: evicted \(evicted) inactive clean tab document(s)")
+                }
+            }
+            source.resume()
+            memoryPressureSource = source
+        }
     }
 
     func configureCallbacks() {
@@ -1000,7 +1025,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func handleOpenURLs(_ urls: [URL]) {
         for url in urls {
-            if url.fragment != nil || url.scheme == "iridescence-reader" {
+            if url.fragment != nil
+                || url.scheme == "iridescence-reader"
+                || url.scheme == "iridescence-reader-extreme"
+                || url.scheme == "iridescence-reader-extreme2" {
                 guard let request = ReaderOpenRequest(url: url) else { continue }
                 if request.requiresConfirmation {
                     let alert = NSAlert()
@@ -1059,7 +1087,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 transitionToReaderLayout(mode: tabManager.tabs[existingTabIdx].mode)
             }
             switchToTab(at: existingTabIdx)
-            if let pageIndex, let page = pdfView.document?.page(at: pageIndex) { pdfView.go(to: page) }
+            if let pageIndex, let page = pdfView.document?.page(at: pageIndex) { pdfView.navigateCleanly(to: page) }
             if SettingsManager.shared.autoRevealSidebar {
                 workspaceController.revealFile(atPath: path)
             }
@@ -1099,6 +1127,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 active.title = title
                 active.document = doc
                 active.pageIndex = 0
+                active.scaleFactor = 1.0
+                active.usesAutoScale = (SettingsManager.shared.defaultZoomMode != 1)
                 active.isEdited = false
                 active.mode = targetMode
                 active.workspaceRoot = wsRoot
@@ -1120,7 +1150,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         transitionToReaderLayout(mode: targetMode)
         applyActiveTabToReader(restoreSavedPosition: SettingsManager.shared.restoreReadingPos)
-        if let pageIndex, let page = doc.page(at: pageIndex) { pdfView.go(to: page) }
+        if let pageIndex, let page = doc.page(at: pageIndex) { pdfView.navigateCleanly(to: page) }
 
         if targetMode == .workspace && SettingsManager.shared.autoRevealSidebar {
             workspaceController.revealFile(atPath: path)
@@ -1150,12 +1180,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let restoreTabs = SettingsManager.shared.documentTabsEnabled && SettingsManager.shared.restoreWorkspaceTabs
         let paths = restoreTabs ? session.paths : []
         if SettingsManager.shared.restoreWorkspaceDocument {
+            let activeNorm = session.active.map(UIConstants.canonicalPath)
             for path in paths {
                 guard tabManager.indexOfPath(path) == nil,
-                      FileManager.default.fileExists(atPath: path),
-                      let doc = PDFDocument(url: URL(fileURLWithPath: path)) else { continue }
-                _ = tabManager.addTab(path: path, title: URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent,
-                                      document: doc, mode: .workspace, workspaceRoot: url.path)
+                      FileManager.default.fileExists(atPath: path) else { continue }
+                let isLikelyActive = (activeNorm != nil && UIConstants.canonicalPath(path) == activeNorm)
+                // Only parse the active tab's PDFDocument eagerly; inactive restored tabs load lazily on switch.
+                if isLikelyActive {
+                    guard let doc = PDFDocument(url: URL(fileURLWithPath: path)) else { continue }
+                    _ = tabManager.addTab(path: path, title: UIConstants.fastFileStem(path),
+                                          document: doc, mode: .workspace, workspaceRoot: url.path)
+                } else {
+                    _ = tabManager.addTab(path: path, title: UIConstants.fastFileStem(path),
+                                          document: nil, mode: .workspace, workspaceRoot: url.path)
+                }
             }
             if let active = session.active, FileManager.default.fileExists(atPath: active) {
                 if let index = tabManager.indexOfPath(active) {
@@ -1317,10 +1355,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func switchToTab(at index: Int) {
         guard index >= 0, index < tabManager.tabCount else { return }
-        if let current = tabManager.activeTab, contentMode != .home, pdfView.document === current.document {
+        if let current = tabManager.activeTab, contentMode != .home,
+           current.hasLoadedDocument, pdfView.document === current.loadedDocument {
             saveCurrentTabViewportState(into: current)
         }
         tabManager.activeIndex = index
+        tabManager.markAccessed(at: index)
         displayActiveTab()
     }
 
@@ -1387,8 +1427,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
 
         if tabManager.tabCount == 0 {
+            backHistory.removeAll()
+            forwardHistory.removeAll()
+            pdfView.clearSelection()
+            pdfView.highlightedSelections = nil
             pdfView.document = nil
             pdfPageThumbnailController.reload(for: nil)
+            pdfPageThumbnailController.clearCache()
             pdfOutlineController.loadOutline(from: nil)
             pdfSearchController.cancelAndReset()
             isDocumentEdited = false
@@ -1431,6 +1476,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             }
         }
         session.scaleFactor = pdfView.scaleFactor
+        session.usesAutoScale = pdfView.autoScales
         saveReadingPosition(for: session.path)
     }
 
@@ -1441,15 +1487,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         backHistory.removeAll()
         forwardHistory.removeAll()
 
-        pdfView.document = active.document
-        applyDefaultDisplayAndZoomSettings(to: pdfView)
+        let doc = active.ensureDocumentLoaded() ?? active.document
+        let documentChanged = (pdfView.document !== doc)
+        pdfView.clearSelection()
+        pdfView.highlightedSelections = nil
+        pdfView.document = doc
+        applyDefaultDisplayMode(to: pdfView)
 
+        var appliedZoom = false
         if restoreSavedPosition {
-            restoreReadingPosition(for: active.path)
-        } else if let page = active.document.page(at: active.pageIndex) {
-            pdfView.go(to: page)
-            if active.scaleFactor > 0.1 {
-                pdfView.scaleFactor = active.scaleFactor
+            appliedZoom = restoreReadingPosition(for: active.path)
+        } else if let page = doc.page(at: active.pageIndex) {
+            pdfView.navigateCleanly(to: page, forceAlign: documentChanged)
+        }
+
+        if !appliedZoom {
+            if !active.usesAutoScale && active.scaleFactor > 0.1 {
+                if pdfView.autoScales {
+                    pdfView.autoScales = false
+                }
+                if abs(pdfView.scaleFactor - active.scaleFactor) > 0.001 {
+                    pdfView.scaleFactor = active.scaleFactor
+                }
+            } else {
+                applyDefaultZoomSettings(to: pdfView)
             }
         }
 
@@ -1457,9 +1518,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         window.isDocumentEdited = active.isEdited
 
         workspaceController.markActiveDocument(atPath: active.mode == .workspace ? active.path : nil)
-        pdfOutlineController.loadOutline(from: active.document)
+        pdfOutlineController.loadOutline(from: doc)
         bookmarksInspectorController.reload(forPath: active.path)
-        pdfPageThumbnailController.reload(for: active.document, documentPath: active.path)
+        pdfPageThumbnailController.reload(for: doc, documentPath: active.path)
         updateRightSidebarVisibility(forSegment: inspectorModeIndex)
         updateTabBarVisibility()
         updateWindowTitleAndToolbar()
@@ -1633,19 +1694,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         UserDefaults.standard.set(payload, forKey: "PDFPos_\(norm)")
     }
 
-    private func restoreReadingPosition(for rawPath: String) {
+    @discardableResult
+    private func restoreReadingPosition(for rawPath: String) -> Bool {
         guard SettingsManager.shared.restoreReadingPos, !rawPath.isEmpty,
-              let doc = pdfView.document else { return }
+              let doc = pdfView.document else { return false }
         let norm = UIConstants.canonicalPath(rawPath)
-        guard let dict = UserDefaults.standard.dictionary(forKey: "PDFPos_\(norm)") else { return }
+        guard let dict = UserDefaults.standard.dictionary(forKey: "PDFPos_\(norm)") else { return false }
         if let pageIdx = dict["PageIndex"] as? Int,
            pageIdx >= 0, pageIdx < doc.pageCount,
            let page = doc.page(at: pageIdx) {
-            pdfView.go(to: page)
+            pdfView.navigateCleanly(to: page, forceAlign: true)
         }
         if let zoom = dict["Zoom"] as? Double, zoom >= 0.25 && zoom <= 6.0 {
-            pdfView.scaleFactor = CGFloat(zoom)
+            if pdfView.autoScales {
+                pdfView.autoScales = false
+            }
+            let target = CGFloat(zoom)
+            if abs(pdfView.scaleFactor - target) > 0.001 {
+                pdfView.scaleFactor = target
+            }
+            return true
         }
+        return false
     }
 
     private func recordRecentFile(_ path: String) {
@@ -1686,26 +1756,39 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 active.document = reloaded
                 pdfView.document = reloaded
                 if let page = reloaded.page(at: min(savedPage, max(0, reloaded.pageCount - 1))) {
-                    pdfView.go(to: page)
+                    pdfView.navigateCleanly(to: page)
                 }
                 AppLogger.shared.log(.pdf, "Reloaded externally modified PDF: \(active.path)")
             }
         }
     }
 
-    private func applyDefaultDisplayAndZoomSettings(to view: PDFView) {
+    private func applyDefaultDisplayMode(to view: PDFView) {
         let s = SettingsManager.shared
+        let targetMode: PDFDisplayMode
         switch s.defaultDisplayMode {
-        case 0: view.displayMode = .singlePage
-        case 2: view.displayMode = .twoUpContinuous
-        default: view.displayMode = .singlePageContinuous
+        case 0: targetMode = .singlePage
+        case 2: targetMode = .twoUpContinuous
+        default: targetMode = .singlePageContinuous
         }
-        if s.defaultZoomMode == 1 {
-            view.autoScales = false
+        if view.displayMode != targetMode {
+            view.displayMode = targetMode
+        }
+    }
+
+    private func applyDefaultZoomSettings(to view: PDFView) {
+        let targetAutoScales = (SettingsManager.shared.defaultZoomMode != 1)
+        if view.autoScales != targetAutoScales {
+            view.autoScales = targetAutoScales
+        }
+        if !targetAutoScales && abs(view.scaleFactor - 1.0) > 0.001 {
             view.scaleFactor = 1.0
-        } else {
-            view.autoScales = true
         }
+    }
+
+    private func applyDefaultDisplayAndZoomSettings(to view: PDFView) {
+        applyDefaultDisplayMode(to: view)
+        applyDefaultZoomSettings(to: view)
     }
 
     public func applyRuntimeSettings() {
@@ -1813,7 +1896,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             guard let doc = pdfView.document else { return }
             let targetIdx = min(max(pageNum - 1, 0), max(0, doc.pageCount - 1))
             if let page = doc.page(at: targetIdx) {
-                pdfView.go(to: page)
+                pdfView.navigateCleanly(to: page)
             }
 
         case .searchInPDF(let query):
@@ -2174,7 +2257,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         isNavigatingHistory = true
         if let page = doc.page(at: targetIdx) {
-            pdfView.go(to: page)
+            pdfView.navigateCleanly(to: page)
         }
         isNavigatingHistory = false
     }
@@ -2189,7 +2272,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
         isNavigatingHistory = true
         if let page = doc.page(at: targetIdx) {
-            pdfView.go(to: page)
+            pdfView.navigateCleanly(to: page)
         }
         isNavigatingHistory = false
     }
@@ -2467,5 +2550,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         mainMenu.addItem(viewMenuItem)
 
         NSApp.mainMenu = mainMenu
+    }
+}
+
+public extension PDFView {
+    /// Navigates to `page` while skipping no-op jumps to the already-active page and using
+    /// `PDFDestination` to avoid macOS 27 `PDFKit`'s IOSurface retention in `go(to: PDFPage)`.
+    @MainActor
+    func navigateCleanly(to page: PDFPage, forceAlign: Bool = false) {
+        if !forceAlign && currentPage === page { return }
+        let topY = page.bounds(for: displayBox).height
+        go(to: PDFDestination(page: page, at: NSPoint(x: 0, y: topY)))
     }
 }

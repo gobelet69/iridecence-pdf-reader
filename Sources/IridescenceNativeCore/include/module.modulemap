@@ -1,0 +1,4 @@
+module IridescenceNativeCore {
+    header "iridescence_native.h"
+    export *
+}

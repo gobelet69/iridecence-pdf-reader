@@ -127,13 +127,26 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
 
     private weak var currentDocument: PDFDocument?
     private var documentIdentityKey: String = ""
+    private var documentURL: URL?
+    private var documentIsReadable: Bool = false
     private var activePageIndex: Int = 0
     private var hoveredRow: Int = -1
     private var suppressPageChangeFeedback = false
+    private var reloadGeneration: UInt64 = 0
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+
+    private static let thumbQueue = DispatchQueue(label: "org.111iridescence.pdfreader.thumbnails", qos: .userInitiated)
+    private static let rowReuseID = NSUserInterfaceItemIdentifier("ThumbRowView")
+
+    // Worker-local CGPDFDocument state accessed strictly on `thumbQueue` (never shared across threads)
+    nonisolated(unsafe) private static var workerURL: URL?
+    nonisolated(unsafe) private static var workerCGPDF: CGPDFDocument?
+    nonisolated(unsafe) private static var activeRenderGeneration: UInt64 = 0
 
     private let thumbnailCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 120
+        cache.totalCostLimit = 24 * 1024 * 1024 // 24 MB byte budget for 8 GB M2
         return cache
     }()
 
@@ -143,6 +156,28 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
         self.tableView = NSTableView(frame: NSRect(x: 0, y: 0, width: 230, height: 640))
         super.init()
         setupViews()
+        setupMemoryPressureHandler()
+    }
+
+    deinit {
+        memoryPressureSource?.cancel()
+    }
+
+    private func setupMemoryPressureHandler() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.thumbnailCache.removeAllObjects()
+            Self.thumbQueue.async {
+                Self.workerCGPDF = nil
+                Self.workerURL = nil
+            }
+        }
+        source.resume()
+        memoryPressureSource = source
+    }
+
+    public func clearCache() {
+        thumbnailCache.removeAllObjects()
     }
 
     private func setupViews() {
@@ -183,6 +218,19 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
     public func reload(for document: PDFDocument?, documentPath: String = "") {
         currentDocument = document
         documentIdentityKey = documentPath.isEmpty ? "\(ObjectIdentifier(document as AnyObject).hashValue)" : documentPath
+        let resolvedURL = documentPath.isEmpty ? document?.documentURL : URL(fileURLWithPath: documentPath)
+        documentURL = resolvedURL
+        documentIsReadable = resolvedURL.map { access($0.path, R_OK) == 0 } ?? false
+        reloadGeneration &+= 1
+        let gen = reloadGeneration
+        let nextURL = documentURL
+        Self.thumbQueue.async {
+            Self.activeRenderGeneration = gen
+            if Self.workerURL != nextURL {
+                Self.workerURL = nextURL
+                Self.workerCGPDF = nextURL.flatMap { CGPDFDocument($0 as CFURL) }
+            }
+        }
         hoveredRow = -1
 
         if let doc = document, let curPage = pdfView?.currentPage {
@@ -221,7 +269,12 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
     }
 
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        ThumbnailTableRowView()
+        if let reused = tableView.makeView(withIdentifier: Self.rowReuseID, owner: self) as? ThumbnailTableRowView {
+            return reused
+        }
+        let rv = ThumbnailTableRowView()
+        rv.identifier = Self.rowReuseID
+        return rv
     }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -240,16 +293,75 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
         card.isCurrentPage = (row == activePageIndex)
         card.isHovered = (row == hoveredRow)
 
-        let cacheKey = "\(documentIdentityKey)#\(row)" as NSString
+        let keyString = "\(documentIdentityKey)#\(row)"
+        let cacheKey = keyString as NSString
         if let cached = thumbnailCache.object(forKey: cacheKey) {
             card.imageView.image = cached
+        } else if documentIsReadable, let url = documentURL {
+            card.imageView.image = nil
+            let gen = reloadGeneration
+            let targetSize = NSSize(width: 212, height: 272)
+            Self.thumbQueue.async { [weak self, weak card] in
+                guard Self.activeRenderGeneration == gen else { return }
+                guard let rendered = Self.renderCGPDFThumbnail(url: url, pageIndex: row, targetSize: targetSize),
+                      Self.activeRenderGeneration == gen else { return }
+                let cost = rendered.cgImage.bytesPerRow * rendered.cgImage.height
+                Task { @MainActor [weak self, weak card] in
+                    guard let self else { return }
+                    let img = NSImage(cgImage: rendered.cgImage, size: rendered.pointSize)
+                    self.thumbnailCache.setObject(img, forKey: keyString as NSString, cost: cost)
+                    if self.reloadGeneration == gen, let card, card.pageLabel.stringValue == "Page \(row + 1)" {
+                        card.imageView.image = img
+                    }
+                }
+            }
         } else if let page = doc.page(at: row) {
             let thumb = page.thumbnail(of: NSSize(width: 212, height: 272), for: .cropBox)
-            thumbnailCache.setObject(thumb, forKey: cacheKey)
+            let cost = 212 * 272 * 4
+            thumbnailCache.setObject(thumb, forKey: cacheKey, cost: cost)
             card.imageView.image = thumb
         }
 
         return card
+    }
+
+    nonisolated private static func renderCGPDFThumbnail(url: URL, pageIndex: Int, targetSize: NSSize) -> (cgImage: CGImage, pointSize: NSSize)? {
+        autoreleasepool {
+            if workerURL != url || workerCGPDF == nil {
+                workerURL = url
+                workerCGPDF = CGPDFDocument(url as CFURL)
+            }
+            guard let cgDoc = workerCGPDF, let page = cgDoc.page(at: pageIndex + 1) else { return nil }
+            var rect = page.getBoxRect(.cropBox)
+            if rect.isEmpty { rect = page.getBoxRect(.mediaBox) }
+            guard rect.width > 0, rect.height > 0 else { return nil }
+
+            let rot = page.rotationAngle
+            let effectiveSize = (rot == 90 || rot == 270) ? NSSize(width: rect.height, height: rect.width) : rect.size
+            let scale = min(targetSize.width / effectiveSize.width, targetSize.height / effectiveSize.height)
+            let outW = max(1, Int((effectiveSize.width * scale).rounded()))
+            let outH = max(1, Int((effectiveSize.height * scale).rounded()))
+
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil,
+                width: outW,
+                height: outH,
+                bitsPerComponent: 8,
+                bytesPerRow: outW * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            ) else { return nil }
+
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: outW, height: outH))
+            let transform = page.getDrawingTransform(.cropBox, rect: CGRect(x: 0, y: 0, width: outW, height: outH), rotate: 0, preserveAspectRatio: true)
+            ctx.concatenate(transform)
+            ctx.drawPDFPage(page)
+
+            guard let cgImg = ctx.makeImage() else { return nil }
+            return (cgImg, NSSize(width: CGFloat(outW) * 0.5, height: CGFloat(outH) * 0.5))
+        }
     }
 
     @objc private func rowClicked(_ sender: Any?) {
@@ -266,7 +378,7 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
         }
 
         suppressPageChangeFeedback = true
-        pdfView?.go(to: page)
+        pdfView?.navigateCleanly(to: page)
         suppressPageChangeFeedback = false
     }
 

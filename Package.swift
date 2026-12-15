@@ -1,10 +1,10 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
     name: "Iridescence",
     platforms: [
-        .macOS(.v14)
+        .macOS(.v26)
     ],
     products: [
         .library(
@@ -14,11 +14,24 @@ let package = Package(
         .executable(
             name: "Iridescence",
             targets: ["IridescenceApp"]
+        ),
+        .executable(
+            name: "IridescenceIndexer",
+            targets: ["IridescenceIndexer"]
         )
     ],
     targets: [
         .target(
+            name: "IridescenceNativeCore",
+            path: "Sources/IridescenceNativeCore",
+            publicHeadersPath: "include",
+            cSettings: [
+                .unsafeFlags(["-O3", "-mcpu=apple-m2", "-fno-math-errno"], .when(configuration: .release))
+            ]
+        ),
+        .target(
             name: "IridescenceCore",
+            dependencies: ["IridescenceNativeCore"],
             path: "Sources/IridescenceCore",
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -33,6 +46,14 @@ let package = Package(
             name: "IridescenceApp",
             dependencies: ["IridescenceCore"],
             path: "Sources/IridescenceApp"
+        ),
+        .executableTarget(
+            name: "IridescenceIndexer",
+            dependencies: ["IridescenceNativeCore"],
+            path: "Sources/IridescenceIndexer",
+            linkerSettings: [
+                .linkedFramework("PDFKit")
+            ]
         ),
         .testTarget(
             name: "IridescenceTests",
