@@ -1,0 +1,259 @@
+{
+  "helper_used": "/Users/theodeville/Projets/Iridescence-Extreme/artifacts/extreme-v2/Iridescence PDF Reader Extreme II.app/Contents/Helpers/IridescenceIndexer",
+  "metrics": {
+    "ocr": {
+      "thermal_states": [
+        "nominal"
+      ],
+      "stages": {
+        "baseline": {
+          "samples_ms": [
+            70.067,
+            68.724,
+            86.021,
+            68.499,
+            66.94
+          ],
+          "min_ms": 66.94,
+          "median_ms": 68.724,
+          "mean_ms": 72.05,
+          "p95_ms": 86.021,
+          "max_ms": 86.021,
+          "median_post_phys_mb": 64.8
+        },
+        "extreme1": {
+          "samples_ms": [
+            90.814,
+            88.433,
+            81.807,
+            71.573,
+            69.877
+          ],
+          "min_ms": 69.877,
+          "median_ms": 81.807,
+          "mean_ms": 80.501,
+          "p95_ms": 90.814,
+          "max_ms": 90.814,
+          "median_post_phys_mb": 47.0
+        },
+        "extreme2": {
+          "samples_ms": [
+            88.938,
+            82.266,
+            78.118,
+            65.376,
+            74.296
+          ],
+          "min_ms": 65.376,
+          "median_ms": 78.118,
+          "mean_ms": 77.799,
+          "p95_ms": 88.938,
+          "max_ms": 88.938,
+          "median_post_phys_mb": 47.19
+        }
+      }
+    },
+    "thumb": {
+      "thermal_states": [
+        "nominal"
+      ],
+      "stages": {
+        "baseline": {
+          "samples_ms": [
+            35.431,
+            24.531,
+            24.441,
+            24.104,
+            28.737
+          ],
+          "min_ms": 24.104,
+          "median_ms": 24.531,
+          "mean_ms": 27.449,
+          "p95_ms": 35.431,
+          "max_ms": 35.431,
+          "median_post_phys_mb": 17.33
+        },
+        "extreme1": {
+          "samples_ms": [
+            11.674,
+            11.579,
+            11.623,
+            11.545,
+            12.306
+          ],
+          "min_ms": 11.545,
+          "median_ms": 11.623,
+          "mean_ms": 11.745,
+          "p95_ms": 12.306,
+          "max_ms": 12.306,
+          "median_post_phys_mb": 17.8
+        },
+        "extreme2": {
+          "samples_ms": [
+            11.554,
+            12.797,
+            11.667,
+            11.662,
+            11.887
+          ],
+          "min_ms": 11.554,
+          "median_ms": 11.667,
+          "mean_ms": 11.913,
+          "p95_ms": 12.797,
+          "max_ms": 12.797,
+          "median_post_phys_mb": 18.02
+        }
+      }
+    },
+    "cold100": {
+      "thermal_states": [
+        "nominal"
+      ],
+      "stages": {
+        "baseline": {
+          "samples_ms": [
+            79.617,
+            70.356,
+            70.292,
+            69.976,
+            74.773
+          ],
+          "min_ms": 69.976,
+          "median_ms": 70.356,
+          "mean_ms": 73.003,
+          "p95_ms": 79.617,
+          "max_ms": 79.617,
+          "median_post_phys_mb": 7.94
+        },
+        "extreme1": {
+          "samples_ms": [
+            15.128,
+            14.863,
+            15.414,
+            14.779,
+            15.531
+          ],
+          "min_ms": 14.779,
+          "median_ms": 15.128,
+          "mean_ms": 15.143,
+          "p95_ms": 15.531,
+          "max_ms": 15.531,
+          "median_post_phys_mb": 7.38
+        },
+        "extreme2": {
+          "samples_ms": [
+            16.019,
+            15.573,
+            17.023,
+            15.84,
+            16.147
+          ],
+          "min_ms": 15.573,
+          "median_ms": 16.019,
+          "mean_ms": 16.12,
+          "p95_ms": 17.023,
+          "max_ms": 17.023,
+          "median_post_phys_mb": 7.24
+        }
+      }
+    },
+    "cold1000": {
+      "thermal_states": [
+        "nominal"
+      ],
+      "stages": {
+        "baseline": {
+          "samples_ms": [
+            675.551,
+            655.202,
+            657.283,
+            650.934,
+            656.798
+          ],
+          "min_ms": 650.934,
+          "median_ms": 656.798,
+          "mean_ms": 659.154,
+          "p95_ms": 675.551,
+          "max_ms": 675.551,
+          "median_post_phys_mb": 18.09
+        },
+        "extreme1": {
+          "samples_ms": [
+            115.881,
+            121.355,
+            122.462,
+            110.304,
+            111.723
+          ],
+          "min_ms": 110.304,
+          "median_ms": 115.881,
+          "mean_ms": 116.345,
+          "p95_ms": 122.462,
+          "max_ms": 122.462,
+          "median_post_phys_mb": 9.53
+        },
+        "extreme2": {
+          "samples_ms": [
+            116.878,
+            120.555,
+            117.059,
+            115.649,
+            117.534
+          ],
+          "min_ms": 115.649,
+          "median_ms": 117.059,
+          "mean_ms": 117.535,
+          "p95_ms": 120.555,
+          "max_ms": 120.555,
+          "median_post_phys_mb": 8.36
+        }
+      }
+    },
+    "cold300heavy": {
+      "thermal_states": [
+        "nominal"
+      ],
+      "stages": {
+        "baseline": {
+          "samples_ms": [
+            16696.617,
+            16594.075,
+            17035.193
+          ],
+          "min_ms": 16594.075,
+          "median_ms": 16696.617,
+          "mean_ms": 16775.295,
+          "p95_ms": 17035.193,
+          "max_ms": 17035.193,
+          "median_post_phys_mb": 83.38
+        },
+        "extreme1": {
+          "samples_ms": [
+            4644.77,
+            4731.636,
+            4749.484
+          ],
+          "min_ms": 4644.77,
+          "median_ms": 4731.636,
+          "mean_ms": 4708.63,
+          "p95_ms": 4749.484,
+          "max_ms": 4749.484,
+          "median_post_phys_mb": 80.52
+        },
+        "extreme2": {
+          "samples_ms": [
+            4754.083,
+            4719.53,
+            4885.328
+          ],
+          "min_ms": 4719.53,
+          "median_ms": 4754.083,
+          "mean_ms": 4786.314,
+          "p95_ms": 4885.328,
+          "max_ms": 4885.328,
+          "median_post_phys_mb": 7.33
+        }
+      }
+    }
+  }
+}

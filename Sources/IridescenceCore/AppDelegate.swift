@@ -1488,6 +1488,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         forwardHistory.removeAll()
 
         let doc = active.ensureDocumentLoaded() ?? active.document
+        let documentChanged = (pdfView.document !== doc)
         pdfView.clearSelection()
         pdfView.highlightedSelections = nil
         pdfView.document = doc
@@ -1497,7 +1498,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if restoreSavedPosition {
             appliedZoom = restoreReadingPosition(for: active.path)
         } else if let page = doc.page(at: active.pageIndex) {
-            pdfView.navigateCleanly(to: page)
+            pdfView.navigateCleanly(to: page, forceAlign: documentChanged)
         }
 
         if !appliedZoom {
@@ -1702,7 +1703,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if let pageIdx = dict["PageIndex"] as? Int,
            pageIdx >= 0, pageIdx < doc.pageCount,
            let page = doc.page(at: pageIdx) {
-            pdfView.navigateCleanly(to: page)
+            pdfView.navigateCleanly(to: page, forceAlign: true)
         }
         if let zoom = dict["Zoom"] as? Double, zoom >= 0.25 && zoom <= 6.0 {
             if pdfView.autoScales {
@@ -2556,8 +2557,8 @@ public extension PDFView {
     /// Navigates to `page` while skipping no-op jumps to the already-active page and using
     /// `PDFDestination` to avoid macOS 27 `PDFKit`'s IOSurface retention in `go(to: PDFPage)`.
     @MainActor
-    func navigateCleanly(to page: PDFPage) {
-        if currentPage === page { return }
+    func navigateCleanly(to page: PDFPage, forceAlign: Bool = false) {
+        if !forceAlign && currentPage === page { return }
         let topY = page.bounds(for: displayBox).height
         go(to: PDFDestination(page: page, at: NSPoint(x: 0, y: topY)))
     }

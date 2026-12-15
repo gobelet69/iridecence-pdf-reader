@@ -773,7 +773,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
 
         if !toParse.isEmpty || changed || shouldCompactUnref {
             let mode = ProcessInfo.processInfo.environment["IRIDESCENCE_INDEXER_MODE"] ?? "auto"
-            if mode == "helper" || (mode == "auto" && Self.shouldUseExternalIndexer(toParseCount: toParse.count)),
+            if mode == "helper" || (mode == "auto" && Self.shouldUseExternalIndexer(toParse: toParse)),
                Self.runExternalIndexer(
                    cacheURL: cache,
                    toParse: toParse,
@@ -907,19 +907,26 @@ public final class WorkspaceIndex: @unchecked Sendable {
     }
 
     #if canImport(IridescenceNativeCore)
-    private static func recommendedWorkerCount(itemCount: Int) -> Int {
+    private static func recommendedWorkerCount(itemCount: Int, isExternalHelper: Bool, totalBytes: UInt64) -> Int {
         if let env = ProcessInfo.processInfo.environment["IRIDESCENCE_INDEX_WORKERS"],
            let explicit = Int(env), explicit >= 1 {
             return min(8, min(itemCount, explicit))
         }
-        // On 8 GB machines, 2 workers halve simultaneous CoreGraphics PageLayout allocations vs 4+.
-        let cap = ProcessInfo.processInfo.physicalMemory <= 9_000_000_000 ? 2 : min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
+        // In-process batches >= 4 MB on 8 GB Macs stay at 2 workers to halve simultaneous PageLayout heap.
+        // Out-of-process helper (isolated heap) and tiny batches (< 4 MB) scale up to half active cores (4 on M2).
+        let cap: Int
+        if isExternalHelper || totalBytes < 4 * 1024 * 1024 {
+            cap = min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
+        } else {
+            cap = ProcessInfo.processInfo.physicalMemory <= 9_000_000_000 ? 2 : min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
+        }
         return itemCount < 3 ? 1 : min(cap, itemCount)
     }
 
-    private static func shouldUseExternalIndexer(toParseCount: Int) -> Bool {
-        // Out-of-process helper is only worthwhile once PDF batch size amortizes ~25ms spawn overhead.
-        return toParseCount >= 8 && externalIndexerExecutableURL() != nil
+    private static func shouldUseExternalIndexer(toParse: [WorkspaceNode.ScannedPDFEntry]) -> Bool {
+        // Out-of-process helper amortizes ~25ms spawn overhead and protects GUI heap once total PDF payload >= 4 MB.
+        let totalBytes = toParse.reduce(into: UInt64(0)) { $0 &+= $1.fileSize }
+        return toParse.count >= 8 && totalBytes >= 4 * 1024 * 1024 && externalIndexerExecutableURL() != nil
     }
 
     private static func externalIndexerExecutableURL() -> URL? {
@@ -968,10 +975,11 @@ public final class WorkspaceIndex: @unchecked Sendable {
         } catch {
             return false
         }
+        let totalBytes = toParse.reduce(into: UInt64(0)) { $0 &+= $1.fileSize }
         let manifest = IndexerManifest(
             existingCachePath: fm.fileExists(atPath: cacheURL.path) ? cacheURL.path : nil,
             outputCachePath: cacheURL.path,
-            workers: recommendedWorkerCount(itemCount: max(1, toParse.count)),
+            workers: recommendedWorkerCount(itemCount: max(1, toParse.count), isExternalHelper: true, totalBytes: totalBytes),
             unchangedPaths: unchangedPaths,
             toParse: toParse.map { IndexerManifest.IndexerEntry(path: $0.path, mtime: $0.mtime, fileSize: $0.fileSize) }
         )
@@ -1070,7 +1078,8 @@ public final class WorkspaceIndex: @unchecked Sendable {
             }
 
             let state = StreamParseState(items: toParse, writer: writer)
-            let effectiveWorkers = Self.recommendedWorkerCount(itemCount: toParse.count)
+            let totalBytes = toParse.reduce(into: UInt64(0)) { $0 &+= $1.fileSize }
+            let effectiveWorkers = Self.recommendedWorkerCount(itemCount: toParse.count, isExternalHelper: false, totalBytes: totalBytes)
             DispatchQueue.concurrentPerform(iterations: effectiveWorkers) { _ in
                 var flatScratch: [UInt8] = []
                 flatScratch.reserveCapacity(65536)
