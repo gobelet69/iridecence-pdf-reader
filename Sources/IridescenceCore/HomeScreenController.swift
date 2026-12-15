@@ -4,28 +4,20 @@ import Foundation
 public enum HomeSidebarItem: Int, CaseIterable {
     case headerLibrary = 0
     case home = 1
-    case continueReading = 2
-    case recent = 3
-    case favorites = 4
-    case headerLocations = 5
-    case localFiles = 6
-    case iCloudDrive = 7
-    case workspaces = 8
+    case recent = 2
+    case favorites = 3
+    case workspaces = 4
 
     public var isHeader: Bool {
-        self == .headerLibrary || self == .headerLocations
+        self == .headerLibrary
     }
 
     public var title: String {
         switch self {
         case .headerLibrary: return "LIBRARY"
         case .home: return "Home"
-        case .continueReading: return "Continue Reading"
         case .recent: return "Recent"
         case .favorites: return "Favorites"
-        case .headerLocations: return "LOCATIONS"
-        case .localFiles: return "Local Files"
-        case .iCloudDrive: return "iCloud Drive"
         case .workspaces: return "Workspaces"
         }
     }
@@ -33,11 +25,8 @@ public enum HomeSidebarItem: Int, CaseIterable {
     public var symbolName: String {
         switch self {
         case .home: return "house"
-        case .continueReading: return "book"
         case .recent: return "clock"
         case .favorites: return "star"
-        case .localFiles: return "folder"
-        case .iCloudDrive: return "icloud"
         case .workspaces: return "square.grid.2x2"
         default: return ""
         }
@@ -463,7 +452,17 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         button.title = title
         button.target = self
         button.action = action
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)
+            let styled = img.withSymbolConfiguration(cfg) ?? img
+            styled.isTemplate = true
+            button.image = styled
+        }
+        button.contentTintColor = .labelColor
+        button.attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: NSColor.labelColor
+        ])
         button.imagePosition = .imageLeading
         button.imageHugsTitle = true
         button.font = .systemFont(ofSize: 12, weight: .medium)
@@ -642,24 +641,11 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
                 entries.append(makeFileEntry(f))
             }
 
-        case .continueReading:
-            let allEntries = recentFiles.map(makeFileEntry).filter { $0.lastReadTime > 0 }
-            entries = allEntries.sorted { $0.lastReadTime > $1.lastReadTime }
-            if entries.isEmpty {
-                entries = recentFiles.prefix(8).map(makeFileEntry)
-            }
-
         case .recent:
             entries = recentFiles.map(makeFileEntry)
 
         case .favorites:
             entries = favoriteEntriesAll
-
-        case .localFiles:
-            entries = recentFiles.filter { !$0.contains("Mobile Documents") && !$0.contains("iCloud") }.map(makeFileEntry)
-
-        case .iCloudDrive:
-            entries = recentFiles.filter { $0.contains("Mobile Documents") || $0.contains("iCloud") || $0.hasSuffix(".icloud") }.map(makeFileEntry)
 
         case .workspaces:
             entries = recentWorkspaces.map(makeWorkspaceEntry)
@@ -699,12 +685,6 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
                     symbolName: "star.circle",
                     title: query.isEmpty ? "No favorites yet" : "No matching favorites",
                     subtitle: query.isEmpty ? "Use the star next to a PDF or workspace to pin it." : "Try clearing the library filter."
-                )
-            case .iCloudDrive:
-                emptyStateView.updateContent(
-                    symbolName: "icloud.and.arrow.down",
-                    title: "No iCloud Drive PDFs in recent list",
-                    subtitle: "Open a PDF or workspace stored in iCloud Drive to see it here"
                 )
             case .workspaces:
                 emptyStateView.updateContent(

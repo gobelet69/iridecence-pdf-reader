@@ -65,7 +65,7 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     public let panel: FloatingPalettePanel
     public let effectView: NSVisualEffectView
     public let searchField: NSTextField
-    public let modePillBadge = MetadataBadge(text: "RECENT", style: .neutral)
+    public let modePillBadge = MetadataBadge(text: "RECENT", style: .neutral, showsBackground: true, showsBorder: true, monospaced: true)
     public let separator: NSView
     public let scrollView: NSScrollView
     public let tableView: NSTableView
@@ -165,21 +165,22 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     private func setupViews() {
         panel.delegate = self
 
-        effectView.material = .popover
+        effectView.material = .sidebar
         effectView.blendingMode = .behindWindow
         effectView.state = .active
         effectView.wantsLayer = true
+        effectView.layer?.backgroundColor = ReaderAppearance.panel.withAlphaComponent(0.92).cgColor
         effectView.layer?.cornerRadius = UIConstants.radiusPanel
         effectView.layer?.masksToBounds = true
         effectView.layer?.borderWidth = 1.0
-        effectView.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
+        effectView.layer?.borderColor = ReaderAppearance.hairline.cgColor
         effectView.autoresizingMask = [.width, .height]
 
 
         let magIcon = NSImageView()
         magIcon.translatesAutoresizingMaskIntoConstraints = false
         if let img = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search") {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 16.0, weight: .semibold)
+            let cfg = NSImage.SymbolConfiguration(pointSize: 15.0, weight: .medium)
             magIcon.image = img.withSymbolConfiguration(cfg) ?? img
             magIcon.contentTintColor = NSColor.secondaryLabelColor
         }
@@ -187,14 +188,14 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         searchField.isBordered = false
         searchField.drawsBackground = false
         searchField.focusRingType = .none
-        searchField.font = .systemFont(ofSize: 16.5, weight: .regular)
+        searchField.font = .systemFont(ofSize: 14.5, weight: .regular)
         searchField.textColor = .labelColor
         searchField.placeholderString = "Search files or type > for commands…"
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
 
         separator.wantsLayer = true
-        separator.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        separator.layer?.backgroundColor = ReaderAppearance.hairline.cgColor
         separator.translatesAutoresizingMaskIntoConstraints = false
         separator.isHidden = true
 
@@ -237,22 +238,25 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         )
 
         footerBar.wantsLayer = true
-        footerBar.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
+        footerBar.layer?.backgroundColor = ReaderAppearance.canvas.withAlphaComponent(0.88).cgColor
         footerBar.translatesAutoresizingMaskIntoConstraints = false
         footerBar.isHidden = true
 
         let footerTopBorder = NSView()
         footerTopBorder.wantsLayer = true
-        footerTopBorder.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
+        footerTopBorder.layer?.backgroundColor = ReaderAppearance.hairline.cgColor
         footerTopBorder.translatesAutoresizingMaskIntoConstraints = false
 
-        footerLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
-        footerLabel.textColor = .tertiaryLabelColor
-        footerLabel.lineBreakMode = .byTruncatingTail
+        footerLabel.isHidden = true
         footerLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let leftShortcuts = Self.makeFooterLeftShortcuts()
+        let rightModes = Self.makeFooterRightModes()
 
         footerBar.addSubview(footerTopBorder)
         footerBar.addSubview(footerLabel)
+        footerBar.addSubview(leftShortcuts)
+        footerBar.addSubview(rightModes)
 
         effectView.addSubview(magIcon)
         effectView.addSubview(searchField)
@@ -295,9 +299,12 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
             footerTopBorder.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor),
             footerTopBorder.heightAnchor.constraint(equalToConstant: 1.0),
 
-            footerLabel.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor, constant: 14.0),
-            footerLabel.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -14.0),
-            footerLabel.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor)
+            leftShortcuts.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor, constant: 14.0),
+            leftShortcuts.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor),
+
+            rightModes.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -14.0),
+            rightModes.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor),
+            rightModes.leadingAnchor.constraint(greaterThanOrEqualTo: leftShortcuts.trailingAnchor, constant: 12.0)
         ])
 
         panel.contentView = effectView
@@ -325,7 +332,11 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     /// Explicitly places the insertion point at the end of `searchField` with a zero-length selection range
     /// so prefilled prefixes (`>`, `p:`) never display AppKit's full-text blue selection highlight (Rule 6.4).
     public func placeCursorAtEnd() {
-        if let editor = searchField.currentEditor() {
+        if let editor = searchField.currentEditor() as? NSTextView {
+            editor.insertionPointColor = .labelColor
+            let length = (searchField.stringValue as NSString).length
+            editor.selectedRange = NSRange(location: length, length: 0)
+        } else if let editor = searchField.currentEditor() {
             let length = (searchField.stringValue as NSString).length
             editor.selectedRange = NSRange(location: length, length: 0)
         }
@@ -801,8 +812,24 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
             rowView = GlassTableRowView()
             rowView.identifier = Self.rowReuseID
         }
+        rowView.usesActiveBezelSelection = true
         rowView.isHovered = (row == hoverCoordinator.currentRow)
         return rowView
+    }
+
+    public func tableViewSelectionDidChange(_ notification: Notification) {
+        let selected = tableView.selectedRow
+        let visible = tableView.rows(in: tableView.visibleRect)
+        for row in visible.location..<(visible.location + visible.length) {
+            if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) {
+                for sub in cell.subviews {
+                    if let stack = sub as? NSStackView,
+                       let returnBadge = stack.arrangedSubviews.first(where: { $0.identifier?.rawValue == "palette.returnBadge" }) {
+                        returnBadge.isHidden = (row != selected)
+                    }
+                }
+            }
+        }
     }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -820,6 +847,7 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         cell.titleField.stringValue = item.title
         cell.subtitleField.stringValue = item.subtitle
         cell.badgeField.stringValue = item.badge
+        cell.returnBadge.isHidden = (row != tableView.selectedRow)
         return cell
     }
 
@@ -975,6 +1003,66 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     @objc public func mouseExited(with event: NSEvent) {
         hoverCoordinator.clear(in: tableView)
     }
+
+    // MARK: - Footer Shortcut Builders
+
+    private static func makeKeycapPair(key: String, label: String) -> NSView {
+        let pair = NSStackView()
+        pair.orientation = .horizontal
+        pair.alignment = .centerY
+        pair.spacing = 5.0
+        pair.translatesAutoresizingMaskIntoConstraints = false
+
+        let cap = MetadataBadge(text: key, style: .neutral, showsBackground: true, showsBorder: true, monospaced: true)
+        cap.label.font = .monospacedSystemFont(ofSize: 10.0, weight: .medium)
+
+        let text = NSTextField(labelWithString: label)
+        text.font = .systemFont(ofSize: 11.0, weight: .regular)
+        text.textColor = .secondaryLabelColor
+
+        pair.addArrangedSubview(cap)
+        pair.addArrangedSubview(text)
+        return pair
+    }
+
+    private static func makeFooterLeftShortcuts() -> NSStackView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 12.0
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.addArrangedSubview(makeKeycapPair(key: "↑↓", label: "Navigate"))
+        row.addArrangedSubview(makeKeycapPair(key: "↵", label: "Open"))
+        row.addArrangedSubview(makeKeycapPair(key: "⇥", label: "Mode"))
+        return row
+    }
+
+    private static func makeFooterRightModes() -> NSStackView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8.0
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let modesLbl = NSTextField(labelWithString: "> Commands   / PDF   // Workspace   @ Outline   # Bookmarks")
+        modesLbl.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        modesLbl.textColor = .tertiaryLabelColor
+        modesLbl.lineBreakMode = .byTruncatingTail
+
+        let vSep = NSView()
+        vSep.wantsLayer = true
+        vSep.layer?.backgroundColor = ReaderAppearance.hairline.cgColor
+        vSep.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            vSep.widthAnchor.constraint(equalToConstant: 1.0),
+            vSep.heightAnchor.constraint(equalToConstant: 14.0)
+        ])
+
+        row.addArrangedSubview(modesLbl)
+        row.addArrangedSubview(vSep)
+        row.addArrangedSubview(makeKeycapPair(key: "⎋", label: "Close"))
+        return row
+    }
 }
 
 @MainActor
@@ -982,7 +1070,9 @@ private final class PaletteResultCellView: NSView {
     let iconView = NSImageView()
     let titleField = NSTextField(labelWithString: "")
     let subtitleField = NSTextField(labelWithString: "")
+    let trailingStack = NSStackView()
     let badgeField = MetadataBadge(text: "", style: .neutral)
+    let returnBadge = MetadataBadge(text: "↵", style: .neutral, showsBackground: true, showsBorder: true, monospaced: true)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1006,7 +1096,7 @@ private final class PaletteResultCellView: NSView {
         titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleField.translatesAutoresizingMaskIntoConstraints = false
 
-        subtitleField.font = .systemFont(ofSize: 11.0, weight: .regular)
+        subtitleField.font = .monospacedSystemFont(ofSize: 11.0, weight: .regular)
         subtitleField.textColor = .secondaryLabelColor
         subtitleField.lineBreakMode = .byTruncatingMiddle
         subtitleField.maximumNumberOfLines = 1
@@ -1014,27 +1104,38 @@ private final class PaletteResultCellView: NSView {
         subtitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         subtitleField.translatesAutoresizingMaskIntoConstraints = false
 
+        trailingStack.orientation = .horizontal
+        trailingStack.alignment = .centerY
+        trailingStack.spacing = 6.0
+        trailingStack.translatesAutoresizingMaskIntoConstraints = false
+
+        returnBadge.identifier = NSUserInterfaceItemIdentifier("palette.returnBadge")
+        returnBadge.isHidden = true
+
+        trailingStack.addArrangedSubview(badgeField)
+        trailingStack.addArrangedSubview(returnBadge)
+
         addSubview(iconView)
         addSubview(titleField)
         addSubview(subtitleField)
-        addSubview(badgeField)
+        addSubview(trailingStack)
 
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12.0),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 18.0),
-            iconView.heightAnchor.constraint(equalToConstant: 18.0),
+            iconView.widthAnchor.constraint(equalToConstant: 16.0),
+            iconView.heightAnchor.constraint(equalToConstant: 16.0),
 
             titleField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10.0),
-            titleField.topAnchor.constraint(equalTo: topAnchor, constant: 3.0),
-            titleField.trailingAnchor.constraint(lessThanOrEqualTo: badgeField.leadingAnchor, constant: -10.0),
+            titleField.topAnchor.constraint(equalTo: topAnchor, constant: 5.0),
+            titleField.trailingAnchor.constraint(lessThanOrEqualTo: trailingStack.leadingAnchor, constant: -10.0),
 
             subtitleField.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
             subtitleField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 1.0),
-            subtitleField.trailingAnchor.constraint(lessThanOrEqualTo: badgeField.leadingAnchor, constant: -10.0),
+            subtitleField.trailingAnchor.constraint(lessThanOrEqualTo: trailingStack.leadingAnchor, constant: -10.0),
 
-            badgeField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14.0),
-            badgeField.centerYAnchor.constraint(equalTo: centerYAnchor)
+            trailingStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14.0),
+            trailingStack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }
 }

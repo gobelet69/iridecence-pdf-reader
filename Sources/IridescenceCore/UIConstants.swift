@@ -5,7 +5,7 @@ import Foundation
 public enum UIConstants {
     // MARK: - Corner Radii (Concentric Geometry)
     public static let radiusWindow: CGFloat = 12.0
-    public static let radiusPanel: CGFloat = 16.0
+    public static let radiusPanel: CGFloat = 10.0
     public static let radiusCard: CGFloat = 10.0
     public static let radiusRow: CGFloat = 6.5
     public static let radiusBadge: CGFloat = 4.0
@@ -28,13 +28,13 @@ public enum UIConstants {
     public static let rowHeightCompact: CGFloat = 28.0
     public static let rowHeightSidebar: CGFloat = 32.0
     public static let rowHeightStandard: CGFloat = 34.0
-    public static let rowHeightPalette: CGFloat = 38.0
+    public static let rowHeightPalette: CGFloat = 44.0
     public static let rowHeightSpacious: CGFloat = 44.0
 
     // MARK: - Command Palette Dimensions
-    public static let paletteWidth: CGFloat = 620.0
+    public static let paletteWidth: CGFloat = 760.0
     public static let paletteCollapsedHeight: CGFloat = 48.0
-    public static let paletteFooterHeight: CGFloat = 26.0
+    public static let paletteFooterHeight: CGFloat = 32.0
     public static let paletteMaxVisibleRows: Int = 8
 
     // MARK: - Path Normalization Helper

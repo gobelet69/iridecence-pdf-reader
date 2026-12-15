@@ -568,7 +568,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         } else if node.iCloudStatus == .failed || node.iCloudStatus == .unavailable {
             cell.iconView.contentTintColor = .systemRed
         } else {
-            cell.iconView.contentTintColor = NSColor.secondaryLabelColor.withAlphaComponent(0.85)
+            cell.iconView.contentTintColor = .labelColor
         }
 
         let displayName = node.isDirectory ? node.name : UIConstants.fastFileStem(node.name)
