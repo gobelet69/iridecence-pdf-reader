@@ -125,7 +125,9 @@ struct ReaderOpenRequest {
             fileURL = local
             requiresConfirmation = true
         } else {
-            guard components.scheme == "iridescence-reader" || components.scheme == "iridescence-reader-extreme",
+            guard components.scheme == "iridescence-reader"
+                    || components.scheme == "iridescence-reader-extreme"
+                    || components.scheme == "iridescence-reader-extreme2",
                   components.host == "open",
                   components.path.isEmpty || components.path == "/", components.fragment == nil,
                   let items = components.queryItems, items.count == 2,
@@ -1023,7 +1025,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func handleOpenURLs(_ urls: [URL]) {
         for url in urls {
-            if url.fragment != nil || url.scheme == "iridescence-reader" || url.scheme == "iridescence-reader-extreme" {
+            if url.fragment != nil
+                || url.scheme == "iridescence-reader"
+                || url.scheme == "iridescence-reader-extreme"
+                || url.scheme == "iridescence-reader-extreme2" {
                 guard let request = ReaderOpenRequest(url: url) else { continue }
                 if request.requiresConfirmation {
                     let alert = NSAlert()

@@ -81,6 +81,25 @@ typedef struct {
 IrNativeIndex *ir_index_create(void);
 void ir_index_destroy(IrNativeIndex *idx);
 void ir_index_clear(IrNativeIndex *idx);
+void ir_malloc_pressure_relief(void);
+
+// Streaming IRIDX1 file writer (writes directly to disk with bounded 64KB buffer, zero slab growth).
+typedef struct IrStreamWriter IrStreamWriter;
+IrStreamWriter *ir_stream_writer_open(const char *tmp_path);
+int ir_stream_writer_write_doc(
+    IrStreamWriter *writer,
+    const char *path,
+    uint32_t path_len,
+    uint64_t mtime,
+    uint64_t file_size,
+    const uint8_t *const *page_ptrs,
+    const uint32_t *page_lens,
+    uint32_t page_count
+);
+int ir_stream_writer_copy_doc(IrStreamWriter *writer, const IrNativeIndex *src, uint32_t doc_idx);
+uint32_t ir_stream_writer_doc_count(const IrStreamWriter *writer);
+int ir_stream_writer_finish(IrStreamWriter *writer, const char *final_path);
+void ir_stream_writer_abort(IrStreamWriter *writer);
 
 // Appends a document directly from UTF-8 buffers into the contiguous slab.
 // Returns doc index on success, or -1 on limit/OOM.

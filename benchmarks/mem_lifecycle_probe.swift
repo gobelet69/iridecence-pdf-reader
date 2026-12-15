@@ -161,7 +161,13 @@ enum MemLifecycleProbe {
 
         let t0 = ContinuousClock.now
         let gen = idx.beginWorkspace()
-        idx.indexWorkspaceDirectory(wsURL.path, generation: gen, legacyCache: legacyCache)
+        let grp = DispatchGroup()
+        grp.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            idx.indexWorkspaceDirectory(wsURL.path, generation: gen, legacyCache: legacyCache)
+            grp.leave()
+        }
+        grp.wait()
         let dur = t0.duration(to: .now).components
         let coldMs = Double(dur.seconds) * 1000.0 + Double(dur.attoseconds) / 1e15
         tracker.stop = true
@@ -208,7 +214,13 @@ enum MemLifecycleProbe {
         // T6: Warm reopen from cache
         let tWarm = ContinuousClock.now
         let gen2 = idx.beginWorkspace()
-        idx.indexWorkspaceDirectory(wsURL.path, generation: gen2, legacyCache: legacyCache)
+        let grp2 = DispatchGroup()
+        grp2.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            idx.indexWorkspaceDirectory(wsURL.path, generation: gen2, legacyCache: legacyCache)
+            grp2.leave()
+        }
+        grp2.wait()
         let durWarm = tWarm.duration(to: .now).components
         let warmMs = Double(durWarm.seconds) * 1000.0 + Double(durWarm.attoseconds) / 1e15
         print(String(format: "PROBE [%@] T6_warm_reopen in %.1f ms | docs=%d", stage, warmMs, idx.allDocuments().count))
@@ -219,7 +231,13 @@ enum MemLifecycleProbe {
         try? fm.removeItem(at: wsCacheDir)
         let tCold2 = ContinuousClock.now
         let gen3 = idx.beginWorkspace()
-        idx.indexWorkspaceDirectory(wsURL.path, generation: gen3, legacyCache: legacyCache)
+        let grp3 = DispatchGroup()
+        grp3.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            idx.indexWorkspaceDirectory(wsURL.path, generation: gen3, legacyCache: legacyCache)
+            grp3.leave()
+        }
+        grp3.wait()
         let durCold2 = tCold2.duration(to: .now).components
         let cold2Ms = Double(durCold2.seconds) * 1000.0 + Double(durCold2.attoseconds) / 1e15
         print(String(format: "PROBE [%@] T7_cycle2_cold in %.1f ms | docs=%d", stage, cold2Ms, idx.allDocuments().count))

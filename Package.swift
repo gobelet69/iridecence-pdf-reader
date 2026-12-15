@@ -14,6 +14,10 @@ let package = Package(
         .executable(
             name: "Iridescence",
             targets: ["IridescenceApp"]
+        ),
+        .executable(
+            name: "IridescenceIndexer",
+            targets: ["IridescenceIndexer"]
         )
     ],
     targets: [
@@ -42,6 +46,14 @@ let package = Package(
             name: "IridescenceApp",
             dependencies: ["IridescenceCore"],
             path: "Sources/IridescenceApp"
+        ),
+        .executableTarget(
+            name: "IridescenceIndexer",
+            dependencies: ["IridescenceNativeCore"],
+            path: "Sources/IridescenceIndexer",
+            linkerSettings: [
+                .linkedFramework("PDFKit")
+            ]
         ),
         .testTarget(
             name: "IridescenceTests",

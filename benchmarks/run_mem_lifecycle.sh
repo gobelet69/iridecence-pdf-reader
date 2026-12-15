@@ -46,6 +46,11 @@ fi
 
 swiftc "${SWIFT_FLAGS[@]}" "$SWIFT_SRC"/*.swift "$REPO/benchmarks/mem_lifecycle_probe.swift" ${C_OBJS[@]+"${C_OBJS[@]}"} -o "$BUILD_DIR/MemProbe"
 
+if [[ -z "$REV" && -d "$REPO/Sources/IridescenceIndexer" ]]; then
+    swiftc "${SWIFT_FLAGS[@]}" -parse-as-library "$REPO/Sources/IridescenceIndexer"/*.swift ${C_OBJS[@]+"${C_OBJS[@]}"} -o "$BUILD_DIR/IridescenceIndexer"
+    export IRIDESCENCE_INDEXER_PATH="$BUILD_DIR/IridescenceIndexer"
+fi
+
 export CFFIXED_USER_HOME="$BUILD_DIR/cfhome"
 export HOME="$BUILD_DIR/home"
 export IRIDESCENCE_QA_CACHE_DIR="$CACHE_DIR"

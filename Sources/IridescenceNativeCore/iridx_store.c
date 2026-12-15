@@ -1,6 +1,9 @@
 #include "iridescence_native.h"
+#include <errno.h>
 #include <fcntl.h>
+#include <malloc/malloc.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -161,9 +164,22 @@ void ir_index_destroy(IrNativeIndex *idx) {
 void ir_index_clear(IrNativeIndex *idx) {
     if (!idx) return;
     ir_unmap_file(idx);
+    free(idx->docs);
+    idx->docs = NULL;
     idx->doc_count = 0;
+    idx->doc_cap = 0;
+    free(idx->pages);
+    idx->pages = NULL;
     idx->page_count = 0;
+    idx->page_cap = 0;
+    free(idx->slab);
+    idx->slab = NULL;
     idx->slab_used = 0;
+    idx->slab_cap = 0;
+}
+
+void ir_malloc_pressure_relief(void) {
+    malloc_zone_pressure_relief(NULL, 0);
 }
 
 static inline uint32_t ir_read_u32_le(const uint8_t *p) {
@@ -647,4 +663,196 @@ uint32_t ir_index_search_batch(
 
 void ir_free(void *ptr) {
     free(ptr);
+}
+
+// --- Streaming IRIDX1 File Writer ---
+
+#define IR_STREAM_IOBUF_SIZE 65536u
+
+struct IrStreamWriter {
+    FILE     *fp;
+    char     *tmp_path;
+    char     *io_buf;
+    uint32_t  doc_count;
+    bool      failed;
+};
+
+static bool ir_stream_write_all(IrStreamWriter *w, const void *ptr, size_t len) {
+    if (!w || w->failed || !w->fp) return false;
+    if (len == 0) return true;
+    if (fwrite(ptr, 1, len, w->fp) != len) {
+        w->failed = true;
+        return false;
+    }
+    return true;
+}
+
+static bool ir_stream_write_u32(IrStreamWriter *w, uint32_t val) {
+    uint8_t b[4];
+    ir_write_u32_le(b, val);
+    return ir_stream_write_all(w, b, 4);
+}
+
+static bool ir_stream_write_u64(IrStreamWriter *w, uint64_t val) {
+    uint8_t b[8];
+    ir_write_u64_le(b, val);
+    return ir_stream_write_all(w, b, 8);
+}
+
+IrStreamWriter *ir_stream_writer_open(const char *tmp_path) {
+    if (!tmp_path || tmp_path[0] == '\0') return NULL;
+    int fd = open(tmp_path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return NULL;
+
+    FILE *fp = fdopen(fd, "w+");
+    if (!fp) {
+        close(fd);
+        unlink(tmp_path);
+        return NULL;
+    }
+
+    IrStreamWriter *w = (IrStreamWriter *)calloc(1, sizeof(IrStreamWriter));
+    if (!w) {
+        fclose(fp);
+        unlink(tmp_path);
+        return NULL;
+    }
+    w->fp = fp;
+    w->tmp_path = strdup(tmp_path);
+    w->io_buf = (char *)malloc(IR_STREAM_IOBUF_SIZE);
+    if (!w->tmp_path) {
+        free(w->io_buf);
+        fclose(fp);
+        unlink(tmp_path);
+        free(w);
+        return NULL;
+    }
+    if (w->io_buf) {
+        setvbuf(fp, w->io_buf, _IOFBF, IR_STREAM_IOBUF_SIZE);
+    }
+
+    uint8_t hdr[10];
+    memcpy(hdr, "IRIDX1", 6);
+    ir_write_u32_le(hdr + 6, 0);
+    if (!ir_stream_write_all(w, hdr, sizeof(hdr))) {
+        ir_stream_writer_abort(w);
+        return NULL;
+    }
+    return w;
+}
+
+int ir_stream_writer_write_doc(
+    IrStreamWriter *writer,
+    const char *path,
+    uint32_t path_len,
+    uint64_t mtime,
+    uint64_t file_size,
+    const uint8_t *const *page_ptrs,
+    const uint32_t *page_lens,
+    uint32_t page_count
+) {
+    if (!writer || writer->failed || !path || writer->doc_count >= IR_MAX_ITEM_COUNT) return -1;
+    uint32_t clamped_path_len = path_len > IR_MAX_PATH_LEN ? IR_MAX_PATH_LEN : path_len;
+    uint32_t clamped_pages = page_count > IR_MAX_PAGE_COUNT ? IR_MAX_PAGE_COUNT : page_count;
+
+    if (!ir_stream_write_u32(writer, clamped_path_len)) return -1;
+    if (!ir_stream_write_all(writer, path, clamped_path_len)) return -1;
+    if (!ir_stream_write_u64(writer, mtime)) return -1;
+    if (!ir_stream_write_u64(writer, file_size)) return -1;
+    if (!ir_stream_write_u32(writer, clamped_pages)) return -1;
+
+    for (uint32_t p = 0; p < clamped_pages; p++) {
+        uint32_t tlen = (page_lens && page_lens[p] > IR_MAX_PAGE_TEXT_LEN) ? IR_MAX_PAGE_TEXT_LEN : (page_lens ? page_lens[p] : 0);
+        if (!ir_stream_write_u32(writer, tlen)) return -1;
+        if (tlen > 0 && page_ptrs && page_ptrs[p]) {
+            if (!ir_stream_write_all(writer, page_ptrs[p], tlen)) return -1;
+        } else if (tlen > 0) {
+            writer->failed = true;
+            return -1;
+        }
+    }
+
+    writer->doc_count++;
+    return 0;
+}
+
+int ir_stream_writer_copy_doc(IrStreamWriter *writer, const IrNativeIndex *src, uint32_t doc_idx) {
+    if (!writer || writer->failed || !src || doc_idx >= src->doc_count || writer->doc_count >= IR_MAX_ITEM_COUNT) {
+        return -1;
+    }
+    const IrDocDesc *doc = &src->docs[doc_idx];
+    uint32_t plen = doc->path_len > IR_MAX_PATH_LEN ? IR_MAX_PATH_LEN : doc->path_len;
+    uint32_t pcount = doc->page_count > IR_MAX_PAGE_COUNT ? IR_MAX_PAGE_COUNT : doc->page_count;
+    const uint8_t *path_ptr = ir_resolve_ptr(src, doc->path_offset);
+
+    if (!ir_stream_write_u32(writer, plen)) return -1;
+    if (!ir_stream_write_all(writer, path_ptr, plen)) return -1;
+    if (!ir_stream_write_u64(writer, doc->mtime)) return -1;
+    if (!ir_stream_write_u64(writer, doc->file_size)) return -1;
+    if (!ir_stream_write_u32(writer, pcount)) return -1;
+
+    for (uint32_t p = 0; p < pcount; p++) {
+        const IrPageDesc *pg = &src->pages[doc->first_page_idx + p];
+        uint32_t tlen = pg->text_len > IR_MAX_PAGE_TEXT_LEN ? IR_MAX_PAGE_TEXT_LEN : pg->text_len;
+        if (!ir_stream_write_u32(writer, tlen)) return -1;
+        if (tlen > 0) {
+            const uint8_t *tptr = ir_resolve_ptr(src, pg->text_offset);
+            if (!ir_stream_write_all(writer, tptr, tlen)) return -1;
+        }
+    }
+
+    writer->doc_count++;
+    return 0;
+}
+
+uint32_t ir_stream_writer_doc_count(const IrStreamWriter *writer) {
+    return writer ? writer->doc_count : 0;
+}
+
+int ir_stream_writer_finish(IrStreamWriter *writer, const char *final_path) {
+    if (!writer) return -1;
+    int rc = -1;
+    if (!writer->failed && final_path && writer->fp) {
+        if (fflush(writer->fp) == 0 && fseeko(writer->fp, 6, SEEK_SET) == 0) {
+            uint8_t cnt[4];
+            ir_write_u32_le(cnt, writer->doc_count);
+            if (fwrite(cnt, 1, 4, writer->fp) == 4 && fflush(writer->fp) == 0) {
+                int fd = fileno(writer->fp);
+                if (fd >= 0) {
+                    (void)fsync(fd);
+                }
+                if (fclose(writer->fp) == 0) {
+                    writer->fp = NULL;
+                    if (rename(writer->tmp_path, final_path) == 0) {
+                        rc = 0;
+                    }
+                }
+            }
+        }
+    }
+    if (writer->fp) {
+        fclose(writer->fp);
+        writer->fp = NULL;
+    }
+    if (rc != 0 && writer->tmp_path) {
+        unlink(writer->tmp_path);
+    }
+    free(writer->tmp_path);
+    free(writer->io_buf);
+    free(writer);
+    return rc;
+}
+
+void ir_stream_writer_abort(IrStreamWriter *writer) {
+    if (!writer) return;
+    if (writer->fp) {
+        fclose(writer->fp);
+        writer->fp = NULL;
+    }
+    if (writer->tmp_path) {
+        unlink(writer->tmp_path);
+        free(writer->tmp_path);
+    }
+    free(writer->io_buf);
+    free(writer);
 }

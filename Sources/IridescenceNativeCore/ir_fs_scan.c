@@ -26,8 +26,17 @@ static bool ir_dir_set_init(IrDirSet *s, size_t cap) {
     s->cap = cap;
     s->count = 0;
     s->entries = (IrDirID *)calloc(cap, sizeof(IrDirID));
+    if (!s->entries) {
+        s->used = NULL;
+        return false;
+    }
     s->used = (uint8_t *)calloc(cap, sizeof(uint8_t));
-    return s->entries && s->used;
+    if (!s->used) {
+        free(s->entries);
+        s->entries = NULL;
+        return false;
+    }
+    return true;
 }
 
 static void ir_dir_set_free(IrDirSet *s) {
@@ -245,7 +254,6 @@ static void ir_walk_dir(IrScanCtx *ctx, const char *dir_path, int depth) {
             bool got_size = false;
             if (returned.fileattr & ATTR_FILE_DATALENGTH) {
                 memcpy(&data_len, field, sizeof(data_len));
-                field += sizeof(data_len);
                 got_size = true;
             }
 

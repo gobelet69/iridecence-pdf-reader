@@ -102,9 +102,7 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
 
         func entries(for rawFiles: [String]) -> [PreindexedPaletteFile] {
             lock.lock()
-            if rawFiles.count == cachedRawFiles.count &&
-                rawFiles.first == cachedRawFiles.first &&
-                rawFiles.last == cachedRawFiles.last {
+            if rawFiles == cachedRawFiles {
                 let res = cachedEntries
                 lock.unlock()
                 return res
