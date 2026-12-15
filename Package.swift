@@ -26,7 +26,7 @@ let package = Package(
             path: "Sources/IridescenceNativeCore",
             publicHeadersPath: "include",
             cSettings: [
-                .unsafeFlags(["-O3", "-mcpu=apple-m2", "-fno-math-errno"], .when(configuration: .release))
+                .unsafeFlags(["-O3", "-mcpu=apple-m1", "-fno-math-errno"], .when(configuration: .release))
             ]
         ),
         .target(
@@ -39,7 +39,10 @@ let package = Package(
                 .linkedFramework("PDFKit"),
                 .linkedFramework("Vision"),
                 .linkedFramework("UniformTypeIdentifiers"),
-                .linkedFramework("QuartzCore")
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("IOKit"),
+                .linkedFramework("Metal"),
+                .linkedFramework("CoreVideo")
             ]
         ),
         .executableTarget(

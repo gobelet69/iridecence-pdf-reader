@@ -37,6 +37,9 @@
 		A10000280000000000000001 /* iridx_store.c in Sources */ = {isa = PBXBuildFile; fileRef = A20000280000000000000001 /* iridx_store.c */; };
 		A10000290000000000000001 /* ir_fs_scan.c in Sources */ = {isa = PBXBuildFile; fileRef = A20000290000000000000001 /* ir_fs_scan.c */; };
 		A10000300000000000000001 /* iridx_neon_arm64.s in Sources */ = {isa = PBXBuildFile; fileRef = A20000300000000000000001 /* iridx_neon_arm64.s */; };
+		A10000310000000000000001 /* HardwareCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000310000000000000001 /* HardwareCapabilities.swift */; };
+		A10000320000000000000001 /* AdaptiveResourcePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000320000000000000001 /* AdaptiveResourcePolicy.swift */; };
+		A10000330000000000000001 /* PerformanceSignposts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000330000000000000001 /* PerformanceSignposts.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -70,6 +73,9 @@
 		A20000280000000000000001 /* iridx_store.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = iridx_store.c; sourceTree = "<group>"; };
 		A20000290000000000000001 /* ir_fs_scan.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ir_fs_scan.c; sourceTree = "<group>"; };
 		A20000300000000000000001 /* iridx_neon_arm64.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm.asm; path = iridx_neon_arm64.s; sourceTree = "<group>"; };
+		A20000310000000000000001 /* HardwareCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardwareCapabilities.swift; sourceTree = "<group>"; };
+		A20000320000000000000001 /* AdaptiveResourcePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveResourcePolicy.swift; sourceTree = "<group>"; };
+		A20000330000000000000001 /* PerformanceSignposts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformanceSignposts.swift; sourceTree = "<group>"; };
 		A30000010000000000000001 /* Iridescence */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = Iridescence; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -130,6 +136,9 @@
 				A20000230000000000000001 /* VisualQAHarness.swift */,
 				A20000250000000000000001 /* IridescenceDesignSystem.swift */,
 				A20000260000000000000001 /* PDFPageThumbnailController.swift */,
+				A20000310000000000000001 /* HardwareCapabilities.swift */,
+				A20000320000000000000001 /* AdaptiveResourcePolicy.swift */,
+				A20000330000000000000001 /* PerformanceSignposts.swift */,
 			);
 			path = IridescenceCore;
 			sourceTree = "<group>";
@@ -242,6 +251,9 @@
 				A10000280000000000000001 /* iridx_store.c in Sources */,
 				A10000290000000000000001 /* ir_fs_scan.c in Sources */,
 				A10000300000000000000001 /* iridx_neon_arm64.s in Sources */,
+				A10000310000000000000001 /* HardwareCapabilities.swift in Sources */,
+				A10000320000000000000001 /* AdaptiveResourcePolicy.swift in Sources */,
+				A10000330000000000000001 /* PerformanceSignposts.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -288,7 +300,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				ONLY_ACTIVE_ARCH = YES;
-				OTHER_CFLAGS = "-O3 -mcpu=apple-m2";
+				OTHER_CFLAGS = "-O3 -mcpu=apple-m1";
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/IridescenceNativeCore/include";

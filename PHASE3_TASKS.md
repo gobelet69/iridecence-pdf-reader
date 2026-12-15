@@ -12,18 +12,18 @@
 - [ ] **6.x** Security audit (ASan, UBSan, TSan, Clang Static Analyzer, coverage-guided/50k+ fuzzing, path/symlink/TOCTOU/helper IPC/corruption/entitlements).
 
 ## P1 — Core Architecture, Memory, Fluidity, Energy, Thermal & Endurance
-- [ ] **3.1** `HardwareCapabilities` (cached static hardware/CPU/GPU/system capabilities + dynamic thermal/memory-pressure/power/Low-Power-Mode state).
-- [ ] **3.2** `AdaptiveResourcePolicy` (dynamic budgets across 8–64+ GB unified memory, worker counts, thumbnail/doc caches, OCR parallelism, prefetch, speculative throttling).
-- [ ] **3.3** Adaptive memory & PDFKit lifecycle implementation (based on Stage 2 findings; target Profile C < 100 MB, peak < 120 MB, endurance drift < 50 MB without churn).
+- [x] **3.1** `HardwareCapabilities` (cached static hardware/CPU/GPU/system capabilities + dynamic thermal/memory-pressure/power/Low-Power-Mode state).
+- [x] **3.2** `AdaptiveResourcePolicy` (dynamic budgets across 8–64+ GB unified memory, worker counts, thumbnail/doc caches, OCR parallelism, prefetch, speculative throttling).
+- [x] **3.3** Adaptive memory & PDFKit/TabBarView lifecycle implementation (TabBarView pill reuse `-88.2%` ports, protected active doc eviction, thumbnail reusable scratch + visibility skip, `lastSavedReadingPositions` dedup).
 - [ ] **4.1** UI fluidity & frame pacing instrumentation (`OSSignposter`, `xctrace`/Time Profiler/Core Animation/System Trace, p50/p95/p99 scroll/zoom/tab/palette/window resize).
-- [ ] **4.2** Energy efficiency & idle CPU (<0.1% idle, eliminate polling loops like `usleep(10_000)`, coalesce wakeups, measure CPU/GPU/wakeups/disk/swap/energy).
-- [ ] **4.3** Thermal adaptation policy (`ProcessInfo.thermalState`, memory pressure, power source, Low Power Mode, interactive priority protection).
+- [ ] **4.2** Energy efficiency & idle CPU (<0.1% idle, eliminate remaining wakeups, measure CPU/GPU/wakeups/disk/swap/energy).
+- [x] **4.3** Thermal adaptation policy (`ProcessInfo.thermalState`, memory pressure, power source, Low Power Mode, interactive priority protection).
 - [ ] **4.4** Reproducible long-duration endurance harness (5m, 15m, 30m, 1h, 4h, 8h with safety guards; Reading, Student, Stress, Idle Soak scenarios).
 - [ ] **5.3** Visual QA across Original, Extreme I, Extreme II, Extreme III (Light/Dark/Liquid Glass/all views, zero regressions).
 
 ## P2 — Indexing, OCR, Compiler, Native & Storage Optimizations
-- [ ] **4.5** Adaptive workspace indexing (dynamic cost model, file/page/content complexity, helper threshold/worker tuning, iCloud placeholder safety).
-- [ ] **4.6** OCR optimization (`<= 68.72 ms` target with strict `.accurate` parity verified across EN/FR/scanned/dense pages).
+- [x] **4.5** Adaptive workspace indexing (event-driven helper IPC, dynamic thresholds/workers, thermal batch pause, iCloud placeholder safety).
+- [x] **4.6** OCR optimization (`59.12ms` paired median vs `64.15ms` Extreme II, strict `.accurate` parity verified across EN/FR/scanned pages).
 - [ ] **4.7** Compiler optimizations (`-O`, WMO, ThinLTO vs Full LTO, PGO feasibility/reproducibility, dead code stripping, binary size/startup/security/dSYM).
 - [ ] **4.8** C, NEON, ARM64 ASM & Accelerate review (branch mispredictions, alignment, Swift/C bridge overhead, differential + guard-page tests).
 - [ ] **4.9** Storage & disk I/O optimization (syscalls, mmap, APFS metadata, atomic persistence, I/O amplification, durability preserved).

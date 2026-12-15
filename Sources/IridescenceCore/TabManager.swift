@@ -108,8 +108,10 @@ public final class TabManager {
     private var accessCounter: UInt64 = 0
 
     public static let maxClosedTabs: Int = 25
-    /// Adaptive resident PDFDocument budget for 8 GB Apple Silicon unified memory (active + 2 MRU clean tabs; full eviction under memory pressure).
-    public static let maxResidentCleanDocuments: Int = ProcessInfo.processInfo.physicalMemory <= 9_000_000_000 ? 3 : 8
+    /// Adaptive resident PDFDocument budget scaled by RAM tier (8–128+ GB) and live memory pressure.
+    public static var maxResidentCleanDocuments: Int {
+        AdaptiveResourcePolicy.shared.currentBudgets.maxResidentCleanDocuments
+    }
 
     public init() {}
 
@@ -128,18 +130,21 @@ public final class TabManager {
         return tabs.firstIndex { UIConstants.canonicalPath($0.path) == target }
     }
 
-    public func markAccessed(at index: Int) {
+    public func markAccessed(at index: Int, deferBudgetEnforcement: Bool = false) {
         guard tabs.indices.contains(index) else { return }
         accessCounter &+= 1
         tabs[index].lastAccessedAt = accessCounter
-        enforceResidentDocumentBudget()
+        if !deferBudgetEnforcement {
+            enforceResidentDocumentBudget()
+        }
     }
 
     @discardableResult
-    public func evictInactiveCleanDocuments(keepingActive: Bool = true) -> Int {
+    public func evictInactiveCleanDocuments(keepingActive: Bool = true, protecting protectedDocument: PDFDocument? = nil) -> Int {
         var evicted = 0
         for (i, tab) in tabs.enumerated() {
             if keepingActive && i == activeIndex { continue }
+            if let protectedDocument, tab.loadedDocument === protectedDocument { continue }
             if tab.evictDocumentIfClean() {
                 evicted += 1
             }
@@ -147,9 +152,13 @@ public final class TabManager {
         return evicted
     }
 
-    private func enforceResidentDocumentBudget() {
+    public func enforceResidentDocumentBudget(protecting protectedDocument: PDFDocument? = nil) {
         let loadedClean = tabs.enumerated().filter { idx, tab in
-            idx != activeIndex && !tab.isEdited && tab.hasLoadedDocument && !tab.path.isEmpty
+            idx != activeIndex
+                && !tab.isEdited
+                && tab.hasLoadedDocument
+                && !tab.path.isEmpty
+                && (protectedDocument == nil || tab.loadedDocument !== protectedDocument)
         }
         let maxInactive = max(0, Self.maxResidentCleanDocuments - 1)
         if loadedClean.count > maxInactive {
@@ -166,11 +175,12 @@ public final class TabManager {
         title: String,
         document: PDFDocument?,
         mode: AppContentMode,
-        workspaceRoot: String? = nil
+        workspaceRoot: String? = nil,
+        deferBudgetEnforcement: Bool = false
     ) -> Int {
         if let existing = indexOfPath(path) {
             activeIndex = existing
-            markAccessed(at: existing)
+            markAccessed(at: existing, deferBudgetEnforcement: deferBudgetEnforcement)
             return existing
         }
         let mtime = document != nil ? Self.fileMtime(forPath: path) : nil
@@ -189,7 +199,9 @@ public final class TabManager {
         session.lastAccessedAt = accessCounter
         tabs.append(session)
         activeIndex = tabs.count - 1
-        enforceResidentDocumentBudget()
+        if !deferBudgetEnforcement {
+            enforceResidentDocumentBudget()
+        }
         return activeIndex
     }
 
@@ -340,6 +352,25 @@ public final class TabBarView: NSView {
     }
 
     private var needsFullRebuild: Bool = true
+    private var pillPool: [TabPillContainerView] = []
+    private var overflowButtonView: ReaderChromeButton?
+    var pillViewsForTesting: [NSView] { pillPool }
+
+    private static let cachedDocSymbol: NSImage? = {
+        let img = NSImage(systemSymbolName: "doc.richtext", accessibilityDescription: nil)
+        img?.isTemplate = true
+        return img
+    }()
+    private static let cachedEditedSymbol: NSImage? = {
+        let img = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)
+        img?.isTemplate = true
+        return img
+    }()
+    private static let cachedCloseSymbol: NSImage? = {
+        guard let xImg = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab") else { return nil }
+        let cfg = NSImage.SymbolConfiguration(pointSize: 9.0, weight: .bold)
+        return xImg.withSymbolConfiguration(cfg) ?? xImg
+    }()
 
     public func rebuild(from manager: TabManager) {
         self.manager = manager
@@ -355,30 +386,59 @@ public final class TabBarView: NSView {
         }
         needsFullRebuild = false
         visibleCapacity = newCapacity
-        for sub in stackView.arrangedSubviews {
-            stackView.removeArrangedSubview(sub)
-            sub.removeFromSuperview()
-        }
-
         currentTabsSnapshot = newSnapshot
         currentActiveIndex = manager.activeIndex
 
-        guard !tabs.isEmpty else { return }
+        guard !tabs.isEmpty else {
+            for sub in stackView.arrangedSubviews {
+                stackView.removeArrangedSubview(sub)
+                sub.removeFromSuperview()
+            }
+            pillPool.removeAll()
+            overflowButtonView = nil
+            stackView.setFrameSize(NSSize(width: 0, height: ReaderAppearance.paneControlHeight))
+            return
+        }
 
         // Ensure active tab is visible among the 5 pills
         var visibleIndices = Array(0..<min(tabs.count, visibleCapacity))
         if manager.activeIndex >= visibleCapacity && manager.activeIndex < tabs.count {
             visibleIndices[visibleCapacity - 1] = manager.activeIndex
         }
+        let needsOverflow = tabs.count > visibleCapacity
+        let canReuseInPlace = (pillPool.count == visibleIndices.count) && ((overflowButtonView != nil) == needsOverflow)
+
+        if canReuseInPlace {
+            for (slot, idx) in visibleIndices.enumerated() {
+                let tab = tabs[idx]
+                let isSelected = (idx == manager.activeIndex)
+                configureTabPill(pillPool[slot], index: idx, title: tab.title, isEdited: tab.isEdited, isSelected: isSelected)
+            }
+            if needsOverflow, let overflowBtn = overflowButtonView {
+                let overflowCount = tabs.count - visibleCapacity
+                overflowBtn.title = "+\(overflowCount) ▾"
+                overflowBtn.toolTip = "Show all \(tabs.count) open tabs"
+            }
+            stackView.setFrameSize(NSSize(width: stackView.fittingSize.width, height: ReaderAppearance.paneControlHeight))
+            return
+        }
+
+        for sub in stackView.arrangedSubviews {
+            stackView.removeArrangedSubview(sub)
+            sub.removeFromSuperview()
+        }
+        pillPool.removeAll(keepingCapacity: true)
+        overflowButtonView = nil
 
         for idx in visibleIndices {
             let tab = tabs[idx]
             let isSelected = (idx == manager.activeIndex)
             let pill = buildTabPill(index: idx, title: tab.title, isEdited: tab.isEdited, isSelected: isSelected)
+            pillPool.append(pill)
             stackView.addArrangedSubview(pill)
         }
 
-        if tabs.count > visibleCapacity {
+        if needsOverflow {
             let overflowCount = tabs.count - visibleCapacity
             let overflowBtn = ReaderChromeButton()
             overflowBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -390,6 +450,7 @@ public final class TabBarView: NSView {
             overflowBtn.heightAnchor.constraint(equalToConstant: ReaderAppearance.paneControlHeight).isActive = true
             overflowBtn.font = .systemFont(ofSize: 11.0, weight: .semibold)
             overflowBtn.toolTip = "Show all \(tabs.count) open tabs"
+            overflowButtonView = overflowBtn
             stackView.addArrangedSubview(overflowBtn)
         }
 
@@ -402,13 +463,28 @@ public final class TabBarView: NSView {
         if capacity != visibleCapacity, let manager { rebuild(from: manager) }
     }
 
-    private func buildTabPill(index: Int, title: String, isEdited: Bool, isSelected: Bool) -> NSView {
-        let pill = TabPillContainerView(tabIndex: index, isSelected: isSelected)
-        pill.target = self
-        pill.action = #selector(tabPillClicked(_:))
+    private func configureTabPill(_ pill: TabPillContainerView, index: Int, title: String, isEdited: Bool, isSelected: Bool) {
+        pill.tabIndex = index
+        pill.isSelected = isSelected
         pill.toolTip = title
         pill.setAccessibilityIdentifier("reader.tab.\(index)")
         pill.setAccessibilityLabel(isEdited ? "\(title), modified" : title)
+        pill.setAccessibilityValue(NSNumber(value: isSelected))
+
+        pill.docIcon?.image = isEdited ? Self.cachedEditedSymbol : Self.cachedDocSymbol
+        pill.docIcon?.contentTintColor = (isEdited || isSelected) ? .labelColor : .secondaryLabelColor
+
+        pill.titleLabel?.stringValue = title
+        pill.titleLabel?.font = .systemFont(ofSize: 12, weight: isSelected ? .medium : .regular)
+        pill.titleLabel?.textColor = isSelected ? .labelColor : .secondaryLabelColor
+
+        pill.closeButton?.tag = index
+    }
+
+    private func buildTabPill(index: Int, title: String, isEdited: Bool, isSelected: Bool) -> TabPillContainerView {
+        let pill = TabPillContainerView(tabIndex: index, isSelected: isSelected)
+        pill.target = self
+        pill.action = #selector(tabPillClicked(_:))
         pill.onRightClick = { [weak self] idx, event, view in
             self?.presentContextMenu(forTab: idx, with: event, in: view)
         }
@@ -416,15 +492,8 @@ public final class TabBarView: NSView {
 
         let docIcon = NSImageView()
         docIcon.translatesAutoresizingMaskIntoConstraints = false
-        if let dImg = NSImage(systemSymbolName: isEdited ? "circle.fill" : "doc.richtext", accessibilityDescription: nil) {
-            dImg.isTemplate = true
-            docIcon.image = dImg
-            docIcon.contentTintColor = isEdited || isSelected ? .labelColor : .secondaryLabelColor
-        }
 
         let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 12, weight: isSelected ? .medium : .regular)
-        titleLabel.textColor = isSelected ? .labelColor : .secondaryLabelColor
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -432,12 +501,8 @@ public final class TabBarView: NSView {
         titleLabel.setAccessibilityElement(false)
 
         let closeBtn = tabButton("xmark", label: "Close Tab (⌘W)", action: #selector(closePillClicked(_:)))
-        closeBtn.tag = index
         closeBtn.isBordered = false
-        if let xImg = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab") {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 9.0, weight: .bold)
-            closeBtn.image = xImg.withSymbolConfiguration(cfg) ?? xImg
-        }
+        closeBtn.image = Self.cachedCloseSymbol
         closeBtn.contentTintColor = .secondaryLabelColor
         closeBtn.toolTip = "Close Tab (⌘W)"
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -445,6 +510,8 @@ public final class TabBarView: NSView {
         pill.addSubview(docIcon)
         pill.addSubview(titleLabel)
         pill.addSubview(closeBtn)
+        pill.docIcon = docIcon
+        pill.titleLabel = titleLabel
         pill.closeButton = closeBtn
 
         NSLayoutConstraint.activate([
@@ -467,6 +534,7 @@ public final class TabBarView: NSView {
             closeBtn.heightAnchor.constraint(equalToConstant: 14.0)
         ])
 
+        configureTabPill(pill, index: index, title: title, isEdited: isEdited, isSelected: isSelected)
         return pill
     }
 
@@ -589,8 +657,14 @@ public final class TabBarView: NSView {
 }
 
 private final class TabPillContainerView: ReaderPressControl {
-    let tabIndex: Int
-    let isSelected: Bool
+    var tabIndex: Int
+    var isSelected: Bool {
+        didSet {
+            if oldValue != isSelected { needsDisplay = true }
+        }
+    }
+    weak var docIcon: NSImageView?
+    weak var titleLabel: NSTextField?
     weak var closeButton: NSButton?
     var onRightClick: ((Int, NSEvent, NSView) -> Void)?
 

@@ -2,6 +2,9 @@ import AppKit
 import Foundation
 import PDFKit
 import UniformTypeIdentifiers
+#if canImport(IridescenceNativeCore)
+import IridescenceNativeCore
+#endif
 
 private final class ReaderSplitView: NSSplitView {
     static let grabInset: CGFloat = 16
@@ -253,6 +256,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var pendingOpenURLs: [URL] = []
     private var pendingPDFSaves: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private var lastSavedReadingPositions: [String: (page: Int, zoomPct: Int)] = [:]
 
     public override init() {
         super.init()
@@ -605,9 +609,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
             source.setEventHandler { [weak self] in
                 guard let self else { return }
-                let evicted = self.tabManager.evictInactiveCleanDocuments(keepingActive: true)
+                let evicted = self.tabManager.evictInactiveCleanDocuments(keepingActive: true, protecting: self.pdfView.document)
                 self.pdfPageThumbnailController.clearCache()
                 OCRService.releaseScratchBuffer()
+                #if canImport(IridescenceNativeCore)
+                DispatchQueue.global(qos: .utility).async { ir_malloc_pressure_relief() }
+                #endif
                 if evicted > 0 {
                     AppLogger.shared.log(.pdf, "Memory pressure: evicted \(evicted) inactive clean tab document(s)")
                 }
@@ -1099,6 +1106,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             UtilityWindows.shared.showError(title: "Cannot Open PDF", message: "“\(resolvedURL.lastPathComponent)” is not a valid or readable PDF document.")
             return
         }
+        let openSignpost = PerformanceSignposts.begin("DocumentOpen")
+        defer { PerformanceSignposts.end("DocumentOpen", openSignpost) }
 
         var replacedWorkspaceRoot: String?
         if !SettingsManager.shared.documentTabsEnabled, let active = tabManager.activeTab {
@@ -1144,7 +1153,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 title: title,
                 document: doc,
                 mode: targetMode,
-                workspaceRoot: wsRoot
+                workspaceRoot: wsRoot,
+                deferBudgetEnforcement: true
             )
         }
 
@@ -1355,12 +1365,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func switchToTab(at index: Int) {
         guard index >= 0, index < tabManager.tabCount else { return }
+        let switchSignpost = PerformanceSignposts.begin("TabSwitch")
+        defer { PerformanceSignposts.end("TabSwitch", switchSignpost) }
         if let current = tabManager.activeTab, contentMode != .home,
            current.hasLoadedDocument, pdfView.document === current.loadedDocument {
             saveCurrentTabViewportState(into: current)
         }
         tabManager.activeIndex = index
-        tabManager.markAccessed(at: index)
+        tabManager.markAccessed(at: index, deferBudgetEnforcement: true)
         displayActiveTab()
     }
 
@@ -1436,6 +1448,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             pdfPageThumbnailController.clearCache()
             pdfOutlineController.loadOutline(from: nil)
             pdfSearchController.cancelAndReset()
+            OCRService.releaseScratchBuffer()
+            #if canImport(IridescenceNativeCore)
+            DispatchQueue.global(qos: .utility).async { ir_malloc_pressure_relief() }
+            #endif
             isDocumentEdited = false
             window.isDocumentEdited = false
             updateTabBarVisibility()
@@ -1492,6 +1508,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         pdfView.clearSelection()
         pdfView.highlightedSelections = nil
         pdfView.document = doc
+        tabManager.enforceResidentDocumentBudget(protecting: doc)
         applyDefaultDisplayMode(to: pdfView)
 
         var appliedZoom = false
@@ -1582,6 +1599,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         rightSidebarModeLabel.stringValue = modeTitle
 
         pdfPageThumbnailController.scrollView.isHidden = (index != 0)
+        if index == 0 {
+            pdfPageThumbnailController.reloadIfNeeded()
+        }
         pdfOutlineController.scrollView.isHidden = (index != 1) || pdfOutlineController.isEmpty
         pdfOutlineController.emptyStateView.isHidden = (index != 1) || !pdfOutlineController.isEmpty
         pdfSearchController.containerView.isHidden = (index != 2)
@@ -1645,6 +1665,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     @objc private func pdfScaleChanged(_ notification: Notification) {
         tabManager.activeTab?.scaleFactor = pdfView.scaleFactor
+        tabManager.activeTab?.usesAutoScale = pdfView.autoScales
         updateWindowTitleAndToolbar()
     }
 
@@ -1685,6 +1706,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             let idx = doc.index(for: curPage)
             if idx != NSNotFound && idx >= 0 { pageIdx = idx }
         }
+        let zoomPct = Int((pdfView.scaleFactor * 1000.0).rounded())
+        if let prev = lastSavedReadingPositions[norm], prev.page == pageIdx && prev.zoomPct == zoomPct {
+            return
+        }
+        lastSavedReadingPositions[norm] = (pageIdx, zoomPct)
         let payload: [String: Any] = [
             "PageIndex": pageIdx,
             "Zoom": Double(pdfView.scaleFactor),
@@ -2170,10 +2196,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc public func zoomIn(_ sender: Any?) {
+        if pdfView.autoScales { pdfView.autoScales = false }
         pdfView.zoomIn(sender)
     }
 
     @objc public func zoomOut(_ sender: Any?) {
+        if pdfView.autoScales { pdfView.autoScales = false }
         pdfView.zoomOut(sender)
     }
 
@@ -2559,6 +2587,8 @@ public extension PDFView {
     @MainActor
     func navigateCleanly(to page: PDFPage, forceAlign: Bool = false) {
         if !forceAlign && currentPage === page { return }
+        let navSignpost = PerformanceSignposts.begin("PageNavigate")
+        defer { PerformanceSignposts.end("PageNavigate", navSignpost) }
         let topY = page.bounds(for: displayBox).height
         go(to: PDFDestination(page: page, at: NSPoint(x: 0, y: topY)))
     }

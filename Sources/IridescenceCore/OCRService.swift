@@ -1,4 +1,5 @@
 import AppKit
+import CoreVideo
 import Foundation
 import PDFKit
 import Synchronization
@@ -71,24 +72,24 @@ public final class OCRService: NSObject {
     }
 
     private struct ScratchPoolState: @unchecked Sendable {
-        var ptr: UnsafeMutableRawPointer? = nil
-        var capacity: Int = 0
+        var pixelBuffer: CVPixelBuffer? = nil
+        var width: Int = 0
+        var height: Int = 0
     }
 
     nonisolated private static let scratchMutex = Mutex(ScratchPoolState())
-    nonisolated private static let sharedColorSpace = CGColorSpaceCreateDeviceRGB()
+    nonisolated private static let sharedGrayColorSpace = CGColorSpaceCreateDeviceGray()
+    nonisolated private static let sharedRGBColorSpace = CGColorSpaceCreateDeviceRGB()
 
     nonisolated public static func releaseScratchBuffer() {
         scratchMutex.withLock { state in
-            if let ptr = state.ptr {
-                free(ptr)
-                state.ptr = nil
-                state.capacity = 0
-            }
+            state.pixelBuffer = nil
+            state.width = 0
+            state.height = 0
         }
     }
 
-    /// Rasterizes a `PDFPage` at 2x resolution and runs `VNRecognizeTextRequest`.
+    /// Rasterizes a `PDFPage` at 2x resolution into a reusable grayscale `CVPixelBuffer` and runs `VNRecognizeTextRequest`.
     nonisolated public static func recognizeText(
         on page: PDFPage,
         pageIndex: Int,
@@ -100,72 +101,111 @@ public final class OCRService: NSObject {
         }
 
         return try autoreleasepool {
+            let signpost = PerformanceSignposts.begin("OCRRecognize")
+            defer { PerformanceSignposts.end("OCRRecognize", signpost) }
+
             let bounds = page.bounds(for: .mediaBox)
             let scale: CGFloat = recognitionLevel == .fast ? 1.25 : 2.0
             let width = max(1, Int((bounds.width * scale).rounded()))
             let height = max(1, Int((bounds.height * scale).rounded()))
-            let bytesPerRow = ((width * 4) + 63) & ~63
-            let requiredBytes = bytesPerRow * height
 
-            var scratchPtr: UnsafeMutableRawPointer? = scratchMutex.withLock { state in
-                guard state.capacity >= requiredBytes, let existing = state.ptr else { return nil }
-                state.ptr = nil
-                state.capacity = 0
-                return existing
+            var reusedBuffer: CVPixelBuffer? = scratchMutex.withLock { state in
+                guard state.width == width, state.height == height, let pb = state.pixelBuffer else {
+                    return nil
+                }
+                state.pixelBuffer = nil
+                state.width = 0
+                state.height = 0
+                return pb
             }
 
-            let ownedCapacity = requiredBytes
-            if scratchPtr == nil {
-                scratchPtr = malloc(requiredBytes)
-            }
-            guard let pixelPtr = scratchPtr else {
-                throw OCRError.renderFailed
-            }
-            defer {
-                scratchMutex.withLock { state in
-                    if state.capacity < ownedCapacity {
-                        if let old = state.ptr { free(old) }
-                        state.ptr = pixelPtr
-                        state.capacity = ownedCapacity
-                    } else {
-                        free(pixelPtr)
-                    }
+            if reusedBuffer == nil {
+                let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+                var created: CVPixelBuffer?
+                if CVPixelBufferCreate(
+                    kCFAllocatorDefault,
+                    width,
+                    height,
+                    kCVPixelFormatType_OneComponent8,
+                    attrs,
+                    &created
+                ) == kCVReturnSuccess {
+                    reusedBuffer = created
                 }
             }
 
-            let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            guard let ctx = CGContext(
-                data: pixelPtr,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: bytesPerRow,
-                space: sharedColorSpace,
-                bitmapInfo: bitmapInfo
-            ) else {
-                throw OCRError.renderFailed
-            }
+            let handler: VNImageRequestHandler
+            if let pb = reusedBuffer {
+                defer {
+                    if AdaptiveResourcePolicy.shared.currentBudgets.keepOCRScratchBuffer {
+                        scratchMutex.withLock { state in
+                            state.pixelBuffer = pb
+                            state.width = width
+                            state.height = height
+                        }
+                    }
+                }
+                CVPixelBufferLockBaseAddress(pb, [])
+                defer { CVPixelBufferUnlockBaseAddress(pb, []) }
+                guard let base = CVPixelBufferGetBaseAddress(pb) else {
+                    throw OCRError.renderFailed
+                }
+                let bytesPerRow = CVPixelBufferGetBytesPerRow(pb)
+                guard let ctx = CGContext(
+                    data: base,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: sharedGrayColorSpace,
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue
+                ) else {
+                    throw OCRError.renderFailed
+                }
+                ctx.setFillColor(gray: 1.0, alpha: 1.0)
+                ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                ctx.saveGState()
+                ctx.scaleBy(x: scale, y: scale)
+                page.draw(with: .mediaBox, to: ctx)
+                ctx.restoreGState()
 
-            ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0))
-            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            ctx.saveGState()
-            ctx.scaleBy(x: scale, y: scale)
-            page.draw(with: .mediaBox, to: ctx)
-            ctx.restoreGState()
+                if token.isCancelled {
+                    throw OCRError.cancelled
+                }
+                handler = VNImageRequestHandler(cvPixelBuffer: pb, options: [:])
+            } else {
+                // Fallback COW CGContext if CVPixelBuffer allocation fails
+                guard let ctx = CGContext(
+                    data: nil,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: 0,
+                    space: sharedRGBColorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else {
+                    throw OCRError.renderFailed
+                }
+                ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0))
+                ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                ctx.saveGState()
+                ctx.scaleBy(x: scale, y: scale)
+                page.draw(with: .mediaBox, to: ctx)
+                ctx.restoreGState()
 
-            guard let cgImage = ctx.makeImage() else {
-                throw OCRError.renderFailed
-            }
-
-            if token.isCancelled {
-                throw OCRError.cancelled
+                guard let cgImage = ctx.makeImage() else {
+                    throw OCRError.renderFailed
+                }
+                if token.isCancelled {
+                    throw OCRError.cancelled
+                }
+                handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             }
 
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = recognitionLevel
             request.usesLanguageCorrection = (recognitionLevel == .accurate)
 
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             do {
                 try handler.perform([request])
             } catch {

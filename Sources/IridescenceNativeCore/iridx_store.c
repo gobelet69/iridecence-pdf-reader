@@ -667,7 +667,7 @@ void ir_free(void *ptr) {
 
 // --- Streaming IRIDX1 File Writer ---
 
-#define IR_STREAM_IOBUF_SIZE 65536u
+#define IR_STREAM_IOBUF_SIZE 131072u
 
 struct IrStreamWriter {
     FILE     *fp;

@@ -1,0 +1,6 @@
+OCR_PAIRED [extreme2_r1] median=64.15ms min=60.31ms max=96.29ms chars=143
+OCR_PAIRED [stage3_r1] median=56.36ms min=55.76ms max=93.23ms chars=143
+OCR_PAIRED [extreme2_r2] median=68.71ms min=63.24ms max=74.88ms chars=143
+OCR_PAIRED [stage3_r2] median=59.12ms min=57.36ms max=61.95ms chars=143
+OCR_PAIRED [extreme2_r3] median=60.32ms min=59.82ms max=61.91ms chars=143
+OCR_PAIRED [stage3_r3] median=59.49ms min=57.30ms max=65.51ms chars=143

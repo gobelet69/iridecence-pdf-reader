@@ -43,7 +43,7 @@ int ir_is_ascii(const uint8_t *buf, size_t len) {
 
 static inline int ir_is_ascii_fast(const uint8_t *buf, size_t len) {
 #if defined(__aarch64__)
-    return ir_is_ascii_arm64(buf, len);
+    return (len < 256) ? ir_is_ascii_arm64(buf, len) : ir_is_ascii(buf, len);
 #else
     return ir_is_ascii(buf, len);
 #endif

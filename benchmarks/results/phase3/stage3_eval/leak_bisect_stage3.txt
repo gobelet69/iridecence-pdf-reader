@@ -1,0 +1,3 @@
+BISECT mode=open_switch_close E0=31.1MB E1=97.2MB E5=123.9MB dPhys(E1->E5)=+26.63MB dPorts=+81 (E1=317->E5=398) dThreads=-2
+2026-12-15 16:11:50.494 Bisect[20530:11663386] Drawing a PDFPage when its PDFDocument is nil is unsupported.
+BISECT mode=full_appdelegate_ui E0=31.2MB E1=205.0MB E5=496.5MB dPhys(E1->E5)=+291.52MB dPorts=+196 (E1=367->E5=563) dThreads=+19

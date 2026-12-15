@@ -19,29 +19,31 @@ Build **Iridescence PDF Reader Extreme III**, an adaptive Apple Silicon (M1–M5
 
 ## 3. Task Status Summary
 - **Stage 1 (Setup & Baseline)**: `DONE` (`526e542`)
-- **Stage 2 (P0 Deep Investigations)**: `DONE`
-  - [x] Step 2.1: Apple Silicon ISA & macOS 26+ static compatibility audit.
-  - [x] Step 2.2 / 2.2b: Deep PDFKit / IOSurface / Mach-port root-cause bisection.
-  - [x] Step 2.3: Hybrid renderer A–E evaluation (PDFKit Opt, CoreGraphics, Metal, Virtualized, Helper cost sweep).
-  - [x] Step 2.4: OCR breakdown & 30s idle CPU/wakeups diagnosis.
-- **Stages 3–6 (Implementation, Hardening, Verification, Final Delivery)**: `PENDING PLAN REVIEW`
+- **Stage 2 (P0 Deep Investigations)**: `DONE` (`0bd340f`)
+- **Stage 3 (Core Adaptive Architecture, TabBar/Mach-Port, OCR, Event-Driven Helper)**: `DONE`
+  - [x] Portable `-mcpu=apple-m1` flags (`Package.swift`, `project.pbxproj`) + `ir_is_ascii_fast` dispatch (`len < 256` ASM, `>= 256` C+NEON) + 128 KB stream buffer.
+  - [x] `HardwareCapabilities`, `AdaptiveResourcePolicy`, `PerformanceSignposts` (`OSSignposter`).
+  - [x] `TabBarView` in-place pill reuse & cached SF Symbols + `TabManager` protected active doc eviction + `PDFPageThumbnailController` reusable scratch buffer & visibility skip + `AppDelegate` `lastSavedReadingPositions` dedup & zoom/scale guards.
+  - [x] `OCRService` reusable grayscale `CVPixelBuffer` (`OneComponent8`) with COW fallback.
+  - [x] `WorkspaceIndex` event-driven helper IPC (`DispatchSemaphore` + `terminationHandler`, zero polling) + `batchPauseMs` thermal throttling in `IridescenceIndexer`.
+  - [x] `63/63` Swift tests pass (`58` existing + `5` `Phase3AdaptiveTests`), `xcodebuild` Release passes.
+- **Stages 4–6 (Compiler/LTO/PGO, Security/Fuzzing, Fluidity/Energy/Endurance, Competitor/Visual QA, Extreme III Bundle & Reports)**: `PENDING PLAN REVIEW`
 
-## 4. Latest Validated Results (Stages 1 & 2)
-- **Host Env**: Apple M2 (4P+4E, 8 GB RAM), macOS `27.0` (`26A428`), Swift `6.4.4`, Clang `21.0.0`, AC Power (90%), `powermetrics` requires root (unavailable without sudo).
-- **Stage 1 Baseline (`e0d3109`)**: `58/58` Swift tests pass. Profiles A–E (median of 3): A=`43.95ms`, B=`1048.57ms`, C_cold=`7980.54ms`, C_warm=`57.29ms`, C_search3=`1.97ms`, C_phys=`148.08MB`, C_peak=`167.27MB`, D=`537.53ms`, HomePhys=`167.03MB`, E=`48.46ms`. 5-epoch endurance: `+426.73MB` (`262.38 -> 689.11MB`, peak `714.83MB`, ports `261 -> 1337`, `idle_cpu=2.904%`).
-- **Step 2.1 ISA & macOS 26+ Audit**: `Iridescence` (`213,522` lines) & `IridescenceIndexer` (`10,422` lines) are thin `arm64`, `minos 26.0`, `sdk 27.2`, `0` post-M1 instructions, `0` suspicious private symbols. `-mcpu=apple-m1` produces identical `iridx_simd.o` / `iridx_store.o` codegen vs `-mcpu=apple-m2` with `-2.15%` median runtime delta across 58 microbench cases. `is_ascii_c_neon` (`93.6 GB/s`) > `is_ascii_arm64_asm` (`85.7 GB/s`); `find_ci_decoy_c_neon` (`1.33 GB/s`) > `find_ci_decoy_arm64_asm` (`1.18 GB/s`).
-- **Step 2.2 / 2.2b PDFKit & Mach-Port Root Cause**:
-  - `phase3_leak_bisect.swift` (5 epochs): `ws_only` (`-0.50 MB, +1 port`), `ocr_only` (`+6.75 MB, +5 ports`), `open_close_only` (`+29.53 MB, +2 ports`), `open_switch_close` (`+114.97 MB, +686 ports`), `single_doc_nav_zoom` (`+297.63 MB, +97 ports, +16 threads`).
-  - `phase3_pdfkit_rootcause.swift`: `switch_default` (`+100.05 MB, +723 ports`) vs `switch_keep_docs_loaded` (`+254.70 MB, +66 ports`) vs `switch_no_force_align` (`+125.97 MB, +2 ports`!). `vmmap`/`heap` at E3/E5 show `IOSurface` = `200.5–286.1 MB` (`64–84` regions), `Malloc Small` = `110–123 MB` (`50,110 CUIRenditionKey`, `6,139 NSSymbolImageRep/CUINamedVectorGlyph` from repeated `TabBarView.rebuild` / toolbar updates), and `leaks` reports `NSXPCConnection` / `dispatch_mach_t` cycles.
-- **Step 2.3 Hybrid Renderer A–E**:
-  - **Arch A (PDFKit Opt)**: `p50=1.45ms, p95=2.74ms, p99=4.42ms`, `phys_end=555.88MB, peak=1127.33MB, ports=+31`.
-  - **Arch B (CoreGraphics)**: 50 full pages @ 2x `p50=0.70ms, p95=1.11ms, +9.27MB, +9 ports`; 120 thumbs `fresh=9.24ms (+0.36MB)` vs `reusable_scratch=6.65ms (+0.23MB)` (`-28%`). Lacks PDFKit selection/annotations/forms/accessibility for main canvas.
-  - **Arch C (Metal `MTLTexture`)**: `p50=1.56ms, p95=2.35ms, +26.1MB, +24 ports` — slower & heavier than CoreGraphics.
-  - **Arch D (Virtualized Cancel)**: Skipped `32/119` stale renders, `-25.6%` CPU (`0.234s -> 0.174s`).
-  - **Arch E (Helper Cost)**: Helper spawn+init costs `~230ms` (`tiny_5`: `176.6ms` in-proc vs `406.5ms` helper; `small_15`: `353.3ms` vs `412.0ms`; `ws_1000`: `144.3ms` vs `197.0ms`; `heavy_300`: `9336ms` in-proc vs `5594ms` helper). Helper worker sweep on `heavy_300`: `1w=18.6s/22MB`, `2w=9.0s/28MB`, `4w=5.04s/62MB` (optimal knee), `6w=4.50s/65MB`, `8w=4.23s/112MB`.
-- **Step 2.4 OCR & Idle**:
-  - **OCR**: `v4_cvpixelbuffer_gray8` (`OneComponent8` reusable `CVPixelBuffer`) is the **only** variant with `exact_text_match_v0 = true` across all 3 fixtures (EN `69.00ms` vs Extreme II `82.95ms` = `-16.8%`; FR `96.59ms` vs `105.35ms`; Scanned `178.07ms` vs `185.17ms` v0) and 4x less pixel memory.
-  - **Idle 30s**: `0.0%` CPU for `0–15s`, then spikes (`14.5%–28.1%`) at `20–30s` traced via `sample` to `PDFView visiblePagesChanged:` -> `PDFPageAnalyzerV2` -> `VNRecognizeDocumentsRequestRevision1` (`com.apple.anef.p4`, `26 MB` neural peak). Also `WorkspaceIndex.swift:1010` uses `usleep(10_000)` polling during helper wait.
+## 4. Latest Validated Results (Stage 3 vs Stage 1 Baseline `e0d3109`)
+- **Tests**: `63/63` Swift tests pass; `xcodebuild -configuration Release ARCHS=arm64` exits 0.
+- **Profiles A–E (median of 3 runs)**:
+  - Profile A: `43.95ms` → **`24.30ms`** (`-44.7%`)
+  - Profile B (Student Multi-Tab): `1048.57ms` → **`306.16ms`** (`3.42x` faster)
+  - Profile C cold / warm / 3-search: `7980.54ms` → **`6796.73ms`** (`-14.8%`); `57.29ms` → **`40.88ms`** (`-28.6%`); `1.97ms` → **`0.70ms`** (`2.8x` faster)
+  - Profile C RAM post-cold / peak: `148.08 / 167.27 MB` → **`136.24 / 160.22 MB`**
+  - Profile D (Sustained Reuse) / HomePhys: `537.53ms` → **`416.60ms`** (`-22.5%`); `167.03 MB` → **`156.33 MB`**
+  - Profile E: `48.46ms` → **`42.14ms`** (`-13.0%`)
+- **Endurance 5-Epoch**:
+  - `E1→E5` drift: `+426.73 MB` → **`+327.75 MB`** (`-23.2%`), peak `714.83 MB` → **`586.70 MB`** (`-17.9%`), CPU `22.47s` → **`15.12s`** (`-32.7%`)
+  - Mach ports delta: `+1,076` → **`+286`** (`-73.4%`!)
+  - `open_switch_close` bisect: `+114.97 MB / +686 ports` → **`+26.63 MB / +81 ports`** (`-76.8%` RAM, `-88.2%` ports)
+  - Post-E5 Idle CPU: `2.904%` → **`0.521%`** (`-82.1%`)
+- **Paired OCR (`text_100p.pdf` p0, 3x7 rounds)**: Extreme II median `64.15ms` → Stage 3 median **`59.12ms`** (`-7.8%`, `143` chars exact match).
 
 ## 5. Rejected Experiments (Stage 2 Evaluations)
 - **Metal full-page texture blit (Arch C)**: Slower (`1.56ms` vs `0.70ms` CoreGraphics) and higher memory/Mach ports (`+26.1 MB`, `+24 ports`) for static PDF tiles.

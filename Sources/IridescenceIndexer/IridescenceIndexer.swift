@@ -13,6 +13,7 @@ private struct IndexerManifest: Decodable {
     let existingCachePath: String?
     let outputCachePath: String
     let workers: Int
+    let batchPauseMs: Int?
     let unchangedPaths: [String]
     let toParse: [IndexerEntry]
 
@@ -117,14 +118,20 @@ enum IridescenceIndexerMain {
 
             let state = ParseState(items: manifest.toParse, writer: writer)
             let workers = max(1, min(8, manifest.workers))
+            let pauseUs = useconds_t(max(0, min(50, manifest.batchPauseMs ?? 0)) * 1000)
             DispatchQueue.concurrentPerform(iterations: workers) { _ in
                 var flatScratch: [UInt8] = []
                 flatScratch.reserveCapacity(65536)
                 var offsets: [Int] = []
                 var lens: [UInt32] = []
                 var ptrs: [UnsafePointer<UInt8>?] = []
+                var localCount = 0
 
                 while gStopRequested == 0, let item = state.next() {
+                    localCount += 1
+                    if pauseUs > 0 && (localCount % 10 == 0) {
+                        usleep(pauseUs)
+                    }
                     autoreleasepool {
                         guard let pdf = PDFDocument(url: URL(fileURLWithPath: item.path)), !pdf.isLocked else { return }
                         let pageCount = min(pdf.pageCount, Int(IR_MAX_PAGE_COUNT))

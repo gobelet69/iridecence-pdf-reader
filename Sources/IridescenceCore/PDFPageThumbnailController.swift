@@ -133,20 +133,26 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
     private var hoveredRow: Int = -1
     private var suppressPageChangeFeedback = false
     private var reloadGeneration: UInt64 = 0
+    private var needsReloadWhenVisible: Bool = false
     private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private var hwObserverID: UUID?
 
-    private static let thumbQueue = DispatchQueue(label: "org.111iridescence.pdfreader.thumbnails", qos: .userInitiated)
+    nonisolated private static let thumbQueue = DispatchQueue(label: "org.111iridescence.pdfreader.thumbnails", qos: .userInitiated)
     private static let rowReuseID = NSUserInterfaceItemIdentifier("ThumbRowView")
 
-    // Worker-local CGPDFDocument state accessed strictly on `thumbQueue` (never shared across threads)
+    // Worker-local CGPDFDocument & reusable scratch buffer accessed strictly on `thumbQueue`
     nonisolated(unsafe) private static var workerURL: URL?
     nonisolated(unsafe) private static var workerCGPDF: CGPDFDocument?
+    nonisolated(unsafe) private static var workerScratchPtr: UnsafeMutableRawPointer?
+    nonisolated(unsafe) private static var workerScratchCapacity: Int = 0
     nonisolated(unsafe) private static var activeRenderGeneration: UInt64 = 0
+    nonisolated private static let sharedColorSpace = CGColorSpaceCreateDeviceRGB()
 
     private let thumbnailCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 120
-        cache.totalCostLimit = 24 * 1024 * 1024 // 24 MB byte budget for 8 GB M2
+        let budgets = AdaptiveResourcePolicy.shared.currentBudgets
+        cache.countLimit = budgets.thumbnailCacheCountLimit
+        cache.totalCostLimit = budgets.thumbnailCacheByteLimit
         return cache
     }()
 
@@ -157,23 +163,43 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
         super.init()
         setupViews()
         setupMemoryPressureHandler()
+        hwObserverID = HardwareCapabilities.shared.addObserver { [weak self] _ in
+            let budgets = AdaptiveResourcePolicy.shared.currentBudgets
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.thumbnailCache.countLimit = budgets.thumbnailCacheCountLimit
+                self.thumbnailCache.totalCostLimit = budgets.thumbnailCacheByteLimit
+            }
+        }
     }
 
     deinit {
         memoryPressureSource?.cancel()
+        if let hwObserverID {
+            HardwareCapabilities.shared.removeObserver(hwObserverID)
+        }
     }
 
     private func setupMemoryPressureHandler() {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler { [weak self] in
             self?.thumbnailCache.removeAllObjects()
-            Self.thumbQueue.async {
-                Self.workerCGPDF = nil
-                Self.workerURL = nil
-            }
+            Self.releaseWorkerResources()
         }
         source.resume()
         memoryPressureSource = source
+    }
+
+    nonisolated private static func releaseWorkerResources() {
+        thumbQueue.async {
+            workerCGPDF = nil
+            workerURL = nil
+            if let ptr = workerScratchPtr {
+                free(ptr)
+                workerScratchPtr = nil
+                workerScratchCapacity = 0
+            }
+        }
     }
 
     public func clearCache() {
@@ -229,6 +255,11 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
             if Self.workerURL != nextURL {
                 Self.workerURL = nextURL
                 Self.workerCGPDF = nextURL.flatMap { CGPDFDocument($0 as CFURL) }
+                if nextURL == nil, let ptr = Self.workerScratchPtr {
+                    free(ptr)
+                    Self.workerScratchPtr = nil
+                    Self.workerScratchCapacity = 0
+                }
             }
         }
         hoveredRow = -1
@@ -240,8 +271,22 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
             activePageIndex = 0
         }
 
+        if scrollView.isHidden {
+            needsReloadWhenVisible = true
+            return
+        }
+        needsReloadWhenVisible = false
         tableView.reloadData()
         if let doc = document, doc.pageCount > 0, activePageIndex < doc.pageCount {
+            tableView.scrollRowToVisible(activePageIndex)
+        }
+    }
+
+    public func reloadIfNeeded() {
+        guard needsReloadWhenVisible, !scrollView.isHidden else { return }
+        needsReloadWhenVisible = false
+        tableView.reloadData()
+        if let doc = currentDocument, doc.pageCount > 0, activePageIndex < doc.pageCount {
             tableView.scrollRowToVisible(activePageIndex)
         }
     }
@@ -301,8 +346,13 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
             card.imageView.image = nil
             let gen = reloadGeneration
             let targetSize = NSSize(width: 212, height: 272)
+            let visibleRange = tableView.rows(in: scrollView.contentView.bounds)
+            let prefetchPad = max(2, AdaptiveResourcePolicy.shared.currentBudgets.thumbnailPrefetchRadius * 4)
+            let minAcceptableRow = max(0, visibleRange.location - prefetchPad)
+            let maxAcceptableRow = (visibleRange.length > 0) ? (visibleRange.location + visibleRange.length + prefetchPad) : Int.max
             Self.thumbQueue.async { [weak self, weak card] in
                 guard Self.activeRenderGeneration == gen else { return }
+                guard row >= minAcceptableRow && row <= maxAcceptableRow else { return }
                 guard let rendered = Self.renderCGPDFThumbnail(url: url, pageIndex: row, targetSize: targetSize),
                       Self.activeRenderGeneration == gen else { return }
                 let cost = rendered.cgImage.bytesPerRow * rendered.cgImage.height
@@ -342,14 +392,26 @@ public final class PDFPageThumbnailController: NSObject, NSTableViewDataSource, 
             let outW = max(1, Int((effectiveSize.width * scale).rounded()))
             let outH = max(1, Int((effectiveSize.height * scale).rounded()))
 
-            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bpr = ((outW * 4) + 63) & ~63
+            let needed = bpr * outH
+            if workerScratchPtr == nil || workerScratchCapacity < needed {
+                if let old = workerScratchPtr { free(old) }
+                var newPtr: UnsafeMutableRawPointer?
+                if posix_memalign(&newPtr, 64, needed) == 0, let p = newPtr {
+                    workerScratchPtr = p
+                    workerScratchCapacity = needed
+                } else {
+                    workerScratchPtr = nil
+                    workerScratchCapacity = 0
+                }
+            }
             guard let ctx = CGContext(
-                data: nil,
+                data: workerScratchPtr,
                 width: outW,
                 height: outH,
                 bitsPerComponent: 8,
-                bytesPerRow: outW * 4,
-                space: colorSpace,
+                bytesPerRow: workerScratchPtr != nil ? bpr : outW * 4,
+                space: sharedColorSpace,
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
             ) else { return nil }
 

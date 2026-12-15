@@ -166,6 +166,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
     private var sortedEntriesCache: [IndexedEntry] = []
     private var isSortedDirty = false
     private var workspaceGeneration = UUID()
+    private var activeHelperCancelByGen: [UUID: @Sendable () -> Void] = [:]
 
     public init() {
         #if canImport(IridescenceNativeCore)
@@ -418,7 +419,9 @@ public final class WorkspaceIndex: @unchecked Sendable {
 
     @discardableResult
     public func beginWorkspace() -> UUID {
-        let (gen, shouldRelieve): (UUID, Bool) = lock.withLock {
+        let (gen, shouldRelieve, pendingCancels): (UUID, Bool, [@Sendable () -> Void]) = lock.withLock {
+            let cancels = Array(activeHelperCancelByGen.values)
+            activeHelperCancelByGen.removeAll()
             workspaceGeneration = UUID()
             #if canImport(IridescenceNativeCore)
             let hadData = !nativeEntries.isEmpty || (nativeIndex.map { ir_index_slab_bytes($0) > 0 } ?? false)
@@ -436,7 +439,10 @@ public final class WorkspaceIndex: @unchecked Sendable {
             sortedEntriesCache.removeAll(keepingCapacity: false)
             #endif
             isSortedDirty = false
-            return (workspaceGeneration, hadData)
+            return (workspaceGeneration, hadData, cancels)
+        }
+        for cancel in pendingCancels {
+            cancel()
         }
         #if canImport(IridescenceNativeCore)
         if shouldRelieve && Self.allowPressureRelief {
@@ -774,13 +780,12 @@ public final class WorkspaceIndex: @unchecked Sendable {
         if !toParse.isEmpty || changed || shouldCompactUnref {
             let mode = ProcessInfo.processInfo.environment["IRIDESCENCE_INDEXER_MODE"] ?? "auto"
             if mode == "helper" || (mode == "auto" && Self.shouldUseExternalIndexer(toParse: toParse)),
-               Self.runExternalIndexer(
+               runExternalIndexer(
                    cacheURL: cache,
                    toParse: toParse,
                    unchangedPaths: unchangedKeys,
                    rootPath: rootPath,
-                   generation: generation,
-                   isCurrentCheck: { [weak self] in self?.isCurrent(generation) ?? false }
+                   generation: generation
                ),
                loadNativeCacheFile(cache, pathsByIdentity: pathsByIdentity, generation: generation, replaceExisting: true) {
                 if Self.allowPressureRelief && !Thread.isMainThread {
@@ -912,21 +917,19 @@ public final class WorkspaceIndex: @unchecked Sendable {
            let explicit = Int(env), explicit >= 1 {
             return min(8, min(itemCount, explicit))
         }
-        // In-process batches >= 4 MB on 8 GB Macs stay at 2 workers to halve simultaneous PageLayout heap.
-        // Out-of-process helper (isolated heap) and tiny batches (< 4 MB) scale up to half active cores (4 on M2).
-        let cap: Int
-        if isExternalHelper || totalBytes < 4 * 1024 * 1024 {
-            cap = min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
-        } else {
-            cap = ProcessInfo.processInfo.physicalMemory <= 9_000_000_000 ? 2 : min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
-        }
-        return itemCount < 3 ? 1 : min(cap, itemCount)
+        return AdaptiveResourcePolicy.shared.recommendedIndexingWorkers(
+            itemCount: itemCount,
+            totalBytes: totalBytes,
+            isExternalHelper: isExternalHelper
+        )
     }
 
     private static func shouldUseExternalIndexer(toParse: [WorkspaceNode.ScannedPDFEntry]) -> Bool {
-        // Out-of-process helper amortizes ~25ms spawn overhead and protects GUI heap once total PDF payload >= 4 MB.
         let totalBytes = toParse.reduce(into: UInt64(0)) { $0 &+= $1.fileSize }
-        return toParse.count >= 8 && totalBytes >= 4 * 1024 * 1024 && externalIndexerExecutableURL() != nil
+        return AdaptiveResourcePolicy.shared.shouldUseExternalIndexer(
+            itemCount: toParse.count,
+            totalBytes: totalBytes
+        ) && externalIndexerExecutableURL() != nil
     }
 
     private static func externalIndexerExecutableURL() -> URL? {
@@ -948,6 +951,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
         let existingCachePath: String?
         let outputCachePath: String
         let workers: Int
+        let batchPauseMs: Int?
         let unchangedPaths: [String]
         let toParse: [IndexerEntry]
 
@@ -958,17 +962,16 @@ public final class WorkspaceIndex: @unchecked Sendable {
         }
     }
 
-    private static func runExternalIndexer(
+    private func runExternalIndexer(
         cacheURL: URL,
         toParse: [WorkspaceNode.ScannedPDFEntry],
         unchangedPaths: [String],
         rootPath: String,
-        generation: UUID,
-        isCurrentCheck: @escaping @Sendable () -> Bool
+        generation: UUID
     ) -> Bool {
         _ = rootPath
-        _ = generation
-        guard let helperURL = externalIndexerExecutableURL() else { return false }
+        guard isCurrent(generation), !Task.isCancelled else { return false }
+        guard let helperURL = Self.externalIndexerExecutableURL() else { return false }
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -976,23 +979,52 @@ public final class WorkspaceIndex: @unchecked Sendable {
             return false
         }
         let totalBytes = toParse.reduce(into: UInt64(0)) { $0 &+= $1.fileSize }
+        let budgets = AdaptiveResourcePolicy.shared.currentBudgets
         let manifest = IndexerManifest(
             existingCachePath: fm.fileExists(atPath: cacheURL.path) ? cacheURL.path : nil,
             outputCachePath: cacheURL.path,
-            workers: recommendedWorkerCount(itemCount: max(1, toParse.count), isExternalHelper: true, totalBytes: totalBytes),
+            workers: Self.recommendedWorkerCount(itemCount: max(1, toParse.count), isExternalHelper: true, totalBytes: totalBytes),
+            batchPauseMs: budgets.indexingBatchPauseMs,
             unchangedPaths: unchangedPaths,
             toParse: toParse.map { IndexerManifest.IndexerEntry(path: $0.path, mtime: $0.mtime, fileSize: $0.fileSize) }
         )
         guard let jsonData = try? JSONEncoder().encode(manifest) else { return false }
 
+        let signpost = PerformanceSignposts.begin("WorkspaceIndexHelper")
+        defer { PerformanceSignposts.end("WorkspaceIndexHelper", signpost) }
+
         let proc = Process()
         proc.executableURL = helperURL
+        proc.qualityOfService = .utility
         let stdinPipe = Pipe()
         proc.standardInput = stdinPipe
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = (ProcessInfo.processInfo.environment["IRIDESCENCE_INDEXER_STATS"] == "1")
             ? FileHandle.standardError
             : FileHandle.nullDevice
+
+        let doneSem = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in
+            doneSem.signal()
+        }
+
+        let registered: Bool = lock.withLock {
+            guard workspaceGeneration == generation, !Task.isCancelled else { return false }
+            activeHelperCancelByGen[generation] = { [weak proc] in
+                if let proc, proc.isRunning {
+                    proc.terminate()
+                }
+                doneSem.signal()
+            }
+            return true
+        }
+        guard registered else { return false }
+        defer {
+            lock.withLock {
+                _ = activeHelperCancelByGen.removeValue(forKey: generation)
+            }
+        }
+
         do {
             try proc.run()
         } catch {
@@ -1001,15 +1033,16 @@ public final class WorkspaceIndex: @unchecked Sendable {
         stdinPipe.fileHandleForWriting.write(jsonData)
         try? stdinPipe.fileHandleForWriting.close()
 
+        // Event-driven wait via terminationHandler semaphore (zero polling wakeups)
         while proc.isRunning {
-            if !isCurrentCheck() || Task.isCancelled {
+            if !isCurrent(generation) || Task.isCancelled {
                 proc.terminate()
-                proc.waitUntilExit()
-                return false
+                break
             }
-            usleep(10_000)
+            _ = doneSem.wait(timeout: .now() + .seconds(2))
         }
-        return proc.terminationStatus == 0 && isCurrentCheck()
+        proc.waitUntilExit()
+        return proc.terminationStatus == 0 && isCurrent(generation) && !Task.isCancelled
     }
 
     private func streamUpdateAndReloadNative(
