@@ -23,22 +23,22 @@ fi
 SWIFT_FLAGS=(-O -whole-module-optimization -swift-version 6)
 C_OBJS=()
 if [[ -d "$native_dir" ]]; then
+    SWIFT_FLAGS=(-O -whole-module-optimization -swift-version 6 -target arm64-apple-macosx26.0 -Xcc -mcpu=apple-m2 -Xcc -I"$native_dir/include")
     mkdir -p "$run/native"
     for cfile in "$native_dir"/*.c; do
         [ -e "$cfile" ] || continue
         obj="$run/native/$(basename "$cfile" .c).o"
-        clang -O3 -std=c11 -I"$native_dir/include" -c "$cfile" -o "$obj"
+        clang -O3 -mcpu=apple-m2 -mmacosx-version-min=26.0 -std=c11 -I"$native_dir/include" -c "$cfile" -o "$obj"
         C_OBJS+=("$obj")
     done
     if [[ "$(uname -m)" = "arm64" ]]; then
         for sfile in "$native_dir"/*.s; do
             [ -e "$sfile" ] || continue
             obj="$run/native/$(basename "$sfile" .s).o"
-            clang -c "$sfile" -o "$obj"
+            clang -mmacosx-version-min=26.0 -c "$sfile" -o "$obj"
             C_OBJS+=("$obj")
         done
     fi
-    SWIFT_FLAGS+=(-Xcc -I"$native_dir/include")
 fi
 
 if [ ${#C_OBJS[@]} -gt 0 ]; then

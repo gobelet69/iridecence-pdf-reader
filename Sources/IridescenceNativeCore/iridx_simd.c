@@ -41,12 +41,104 @@ int ir_is_ascii(const uint8_t *buf, size_t len) {
     return (tail_or & 0x80) == 0 ? 1 : 0;
 }
 
+static inline int ir_is_ascii_fast(const uint8_t *buf, size_t len) {
+#if defined(__aarch64__)
+    return ir_is_ascii_arm64(buf, len);
+#else
+    return ir_is_ascii(buf, len);
+#endif
+}
+
+IrBloom256 ir_bloom256_compute(const uint8_t *buf, size_t len) {
+    IrBloom256 out = {{0, 0, 0, 0}};
+    if (!buf || len < 2) return out;
+
+    uint8_t prev = buf[0];
+    size_t i = 1;
+    while (i + 4 <= len) {
+        uint8_t c0 = buf[i];
+        uint8_t c1 = buf[i + 1];
+        uint8_t c2 = buf[i + 2];
+        uint8_t c3 = buf[i + 3];
+
+        uint32_t h0 = ((((uint32_t)prev << 8) | c0) * 0x9E3779B1u) >> 24;
+        uint32_t h1 = ((((uint32_t)c0 << 8) | c1) * 0x9E3779B1u) >> 24;
+        uint32_t h2 = ((((uint32_t)c1 << 8) | c2) * 0x9E3779B1u) >> 24;
+        uint32_t h3 = ((((uint32_t)c2 << 8) | c3) * 0x9E3779B1u) >> 24;
+
+        out.w[h0 >> 6] |= (1ULL << (h0 & 63u));
+        out.w[h1 >> 6] |= (1ULL << (h1 & 63u));
+        out.w[h2 >> 6] |= (1ULL << (h2 & 63u));
+        out.w[h3 >> 6] |= (1ULL << (h3 & 63u));
+        prev = c3;
+        i += 4;
+    }
+    while (i < len) {
+        uint8_t c = buf[i];
+        uint32_t h = ((((uint32_t)prev << 8) | c) * 0x9E3779B1u) >> 24;
+        out.w[h >> 6] |= (1ULL << (h & 63u));
+        prev = c;
+        i++;
+    }
+    return out;
+}
+
+IrBloom256 ir_neon_ascii_bloom256(const uint8_t *buf, size_t len, bool *out_is_ascii) {
+    IrBloom256 out = {{0, 0, 0, 0}};
+    if (!buf || len == 0) {
+        if (out_is_ascii) *out_is_ascii = true;
+        return out;
+    }
+    if (!ir_is_ascii_fast(buf, len)) {
+        if (out_is_ascii) *out_is_ascii = false;
+        return out;
+    }
+    if (out_is_ascii) *out_is_ascii = true;
+    if (len < 2) return out;
+
+    uint8_t b0 = buf[0];
+    uint8_t prev = (b0 >= 'A' && b0 <= 'Z') ? (uint8_t)(b0 | 0x20) : b0;
+
+    size_t i = 1;
+    while (i + 4 <= len) {
+        uint8_t c0 = buf[i];
+        uint8_t c1 = buf[i + 1];
+        uint8_t c2 = buf[i + 2];
+        uint8_t c3 = buf[i + 3];
+        uint8_t l0 = (c0 >= 'A' && c0 <= 'Z') ? (uint8_t)(c0 | 0x20) : c0;
+        uint8_t l1 = (c1 >= 'A' && c1 <= 'Z') ? (uint8_t)(c1 | 0x20) : c1;
+        uint8_t l2 = (c2 >= 'A' && c2 <= 'Z') ? (uint8_t)(c2 | 0x20) : c2;
+        uint8_t l3 = (c3 >= 'A' && c3 <= 'Z') ? (uint8_t)(c3 | 0x20) : c3;
+
+        uint32_t h0 = ((((uint32_t)prev << 8) | l0) * 0x9E3779B1u) >> 24;
+        uint32_t h1 = ((((uint32_t)l0 << 8) | l1) * 0x9E3779B1u) >> 24;
+        uint32_t h2 = ((((uint32_t)l1 << 8) | l2) * 0x9E3779B1u) >> 24;
+        uint32_t h3 = ((((uint32_t)l2 << 8) | l3) * 0x9E3779B1u) >> 24;
+
+        out.w[h0 >> 6] |= (1ULL << (h0 & 63u));
+        out.w[h1 >> 6] |= (1ULL << (h1 & 63u));
+        out.w[h2 >> 6] |= (1ULL << (h2 & 63u));
+        out.w[h3 >> 6] |= (1ULL << (h3 & 63u));
+        prev = l3;
+        i += 4;
+    }
+    while (i < len) {
+        uint8_t c = buf[i];
+        uint8_t lc = (c >= 'A' && c <= 'Z') ? (uint8_t)(c | 0x20) : c;
+        uint32_t h = ((((uint32_t)prev << 8) | lc) * 0x9E3779B1u) >> 24;
+        out.w[h >> 6] |= (1ULL << (h & 63u));
+        prev = lc;
+        i++;
+    }
+    return out;
+}
+
 uint64_t ir_neon_ascii_bloom64(const uint8_t *buf, size_t len, bool *out_is_ascii) {
     if (!buf || len == 0) {
         if (out_is_ascii) *out_is_ascii = true;
         return 0;
     }
-    if (!ir_is_ascii(buf, len)) {
+    if (!ir_is_ascii_fast(buf, len)) {
         if (out_is_ascii) *out_is_ascii = false;
         return 0;
     }

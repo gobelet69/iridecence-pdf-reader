@@ -1,0 +1,3 @@
+NSLock          median=7.09 ns/op  p95=13.70 ns/op
+os_unfair_lock  median=4.73 ns/op  p95=4.94 ns/op
+Swift Mutex     median=4.78 ns/op  p95=4.92 ns/op

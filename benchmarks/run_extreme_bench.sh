@@ -16,21 +16,21 @@ if [ ! -d "$FIXTURES/pdfs" ] || [ ! -d "$FIXTURES/workspace_10000" ]; then
 fi
 
 echo "Compiling ExtremeBench for stage '$STAGE' (-O -whole-module-optimization)..."
-SWIFT_FLAGS=(-O -whole-module-optimization -swift-version 6)
+SWIFT_FLAGS=(-O -whole-module-optimization -swift-version 6 -target arm64-apple-macosx26.0 -Xcc -mcpu=apple-m2)
 C_OBJS=()
 if [ -d "$ROOT_DIR/Sources/IridescenceNativeCore" ]; then
     mkdir -p "$BUILD_TMP/native"
     for cfile in "$ROOT_DIR"/Sources/IridescenceNativeCore/*.c; do
         [ -e "$cfile" ] || continue
         obj="$BUILD_TMP/native/$(basename "$cfile" .c).o"
-        clang -O3 -std=c11 -I"$ROOT_DIR/Sources/IridescenceNativeCore/include" -c "$cfile" -o "$obj"
+        clang -O3 -mcpu=apple-m2 -mmacosx-version-min=26.0 -std=c11 -I"$ROOT_DIR/Sources/IridescenceNativeCore/include" -c "$cfile" -o "$obj"
         C_OBJS+=("$obj")
     done
     if [ "$(uname -m)" = "arm64" ]; then
         for sfile in "$ROOT_DIR"/Sources/IridescenceNativeCore/*.s; do
             [ -e "$sfile" ] || continue
             obj="$BUILD_TMP/native/$(basename "$sfile" .s).o"
-            clang -c "$sfile" -o "$obj"
+            clang -mmacosx-version-min=26.0 -c "$sfile" -o "$obj"
             C_OBJS+=("$obj")
         done
     fi

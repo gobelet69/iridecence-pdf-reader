@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import PDFKit
+import Synchronization
 import Vision
 
 public struct OCRPageResult: Sendable, Equatable {
@@ -69,19 +70,22 @@ public final class OCRService: NSObject {
         super.init()
     }
 
-    nonisolated private static let bufferLock = NSLock()
-    nonisolated(unsafe) private static var pooledBuffer: UnsafeMutableRawPointer?
-    nonisolated(unsafe) private static var pooledCapacity: Int = 0
+    private struct ScratchPoolState: @unchecked Sendable {
+        var ptr: UnsafeMutableRawPointer? = nil
+        var capacity: Int = 0
+    }
+
+    nonisolated private static let scratchMutex = Mutex(ScratchPoolState())
     nonisolated private static let sharedColorSpace = CGColorSpaceCreateDeviceRGB()
 
     nonisolated public static func releaseScratchBuffer() {
-        bufferLock.lock()
-        if let ptr = pooledBuffer {
-            free(ptr)
-            pooledBuffer = nil
-            pooledCapacity = 0
+        scratchMutex.withLock { state in
+            if let ptr = state.ptr {
+                free(ptr)
+                state.ptr = nil
+                state.capacity = 0
+            }
         }
-        bufferLock.unlock()
     }
 
     /// Rasterizes a `PDFPage` at 2x resolution and runs `VNRecognizeTextRequest`.
@@ -103,35 +107,30 @@ public final class OCRService: NSObject {
             let bytesPerRow = ((width * 4) + 63) & ~63
             let requiredBytes = bytesPerRow * height
 
-            bufferLock.lock()
-            var scratchPtr: UnsafeMutableRawPointer?
-            if pooledCapacity >= requiredBytes, let existing = pooledBuffer {
-                scratchPtr = existing
-                pooledBuffer = nil
-                pooledCapacity = 0
+            var scratchPtr: UnsafeMutableRawPointer? = scratchMutex.withLock { state in
+                guard state.capacity >= requiredBytes, let existing = state.ptr else { return nil }
+                state.ptr = nil
+                state.capacity = 0
+                return existing
             }
-            bufferLock.unlock()
 
-            var ownedCapacity = requiredBytes
+            let ownedCapacity = requiredBytes
             if scratchPtr == nil {
                 scratchPtr = malloc(requiredBytes)
-                ownedCapacity = requiredBytes
-            } else {
-                ownedCapacity = requiredBytes
             }
             guard let pixelPtr = scratchPtr else {
                 throw OCRError.renderFailed
             }
             defer {
-                bufferLock.lock()
-                if pooledCapacity < ownedCapacity {
-                    if let old = pooledBuffer { free(old) }
-                    pooledBuffer = pixelPtr
-                    pooledCapacity = ownedCapacity
-                } else {
-                    free(pixelPtr)
+                scratchMutex.withLock { state in
+                    if state.capacity < ownedCapacity {
+                        if let old = state.ptr { free(old) }
+                        state.ptr = pixelPtr
+                        state.capacity = ownedCapacity
+                    } else {
+                        free(pixelPtr)
+                    }
                 }
-                bufferLock.unlock()
             }
 
             let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue

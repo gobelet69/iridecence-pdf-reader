@@ -1,10 +1,10 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
     name: "Iridescence",
     platforms: [
-        .macOS(.v14)
+        .macOS(.v26)
     ],
     products: [
         .library(
@@ -22,7 +22,7 @@ let package = Package(
             path: "Sources/IridescenceNativeCore",
             publicHeadersPath: "include",
             cSettings: [
-                .unsafeFlags(["-O3", "-fno-math-errno"], .when(configuration: .release))
+                .unsafeFlags(["-O3", "-mcpu=apple-m2", "-fno-math-errno"], .when(configuration: .release))
             ]
         ),
         .target(

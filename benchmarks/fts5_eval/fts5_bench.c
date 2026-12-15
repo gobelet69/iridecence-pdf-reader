@@ -208,7 +208,8 @@ int main(int argc, char **argv) {
     IrSearchHit hits[64];
     for (size_t qi = 0; qi < sizeof(native_q) / sizeof(native_q[0]); qi++) {
         bool qb_ascii = false;
-        uint64_t qb = ir_neon_ascii_bloom64((const uint8_t *)native_q[qi].q, strlen(native_q[qi].q), &qb_ascii);
+        IrBloom256 qb = ir_neon_ascii_bloom256((const uint8_t *)native_q[qi].q, strlen(native_q[qi].q), &qb_ascii);
+        bool qb_valid = (qb.w[0] | qb.w[1] | qb.w[2] | qb.w[3]) != 0;
         uint32_t hit_total = 0;
         const int reps = 50;
         uint64_t qt0 = mach_absolute_time();
@@ -219,7 +220,7 @@ int main(int argc, char **argv) {
                 uint32_t nd = 0, np = 0;
                 uint32_t h = ir_index_search_batch(idx, doc_ids, (uint32_t)doc_count, cdoc, cpage,
                                                    (const uint8_t *)native_q[qi].q, (uint32_t)strlen(native_q[qi].q),
-                                                   qb, qb_ascii, qb != 0, 50 - hit_total, 64, hits, &nd, &np, NULL);
+                                                   qb, qb_ascii, qb_valid, 50 - hit_total, 64, hits, &nd, &np, NULL);
                 hit_total += h;
                 if (nd <= cdoc && np <= cpage && h == 0) break;
                 cdoc = nd;

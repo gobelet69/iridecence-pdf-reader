@@ -51,9 +51,9 @@ public final class WorkspaceIndex: @unchecked Sendable {
         let docIdx: UInt32
         let path: String
         let fileName: String
-        let logicalPathTrimmed: String
-        lazy var canonicalPathTrimmed: String = {
-            UIConstants.canonicalPath(path).trimmingCharacters(in: Self.slashSet)
+        let logicalPathTrimmedUTF8: [UInt8]
+        lazy var canonicalPathTrimmedUTF8: [UInt8] = {
+            Array(UIConstants.canonicalPath(path).trimmingCharacters(in: Self.slashSet).utf8)
         }()
         let mtime: UInt64
         let fileSize: UInt64
@@ -65,8 +65,9 @@ public final class WorkspaceIndex: @unchecked Sendable {
             self.docIdx = docIdx
             self.path = path
             self.fileName = UIConstants.fastLastPathComponent(path)
-            self.logicalPathTrimmed = UIConstants.fastStandardizedLogicalPath(path)
-                .trimmingCharacters(in: Self.slashSet)
+            self.logicalPathTrimmedUTF8 = Array(
+                UIConstants.fastStandardizedLogicalPath(path).trimmingCharacters(in: Self.slashSet).utf8
+            )
             self.mtime = mtime
             self.fileSize = fileSize
             self.pageCount = pageCount
@@ -77,6 +78,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
     private var nativeEntries: [String: NativeDocEntry] = [:]
     private var sortedNativeCache: [NativeDocEntry] = []
     private var sortedDocIndicesCache: [UInt32] = []
+    private var entriesByDocIdx: [NativeDocEntry?] = []
     private var unreferencedNativeDocs: Int = 0
     #endif
 
@@ -330,6 +332,16 @@ public final class WorkspaceIndex: @unchecked Sendable {
         guard isSortedDirty else { return }
         sortedNativeCache = nativeEntries.values.sorted { $0.path < $1.path }
         sortedDocIndicesCache = sortedNativeCache.map(\.docIdx)
+        if let idx = nativeIndex {
+            let total = Int(ir_index_doc_count(idx))
+            entriesByDocIdx = Array(repeating: nil, count: total)
+            for entry in sortedNativeCache {
+                let d = Int(entry.docIdx)
+                if d < entriesByDocIdx.count {
+                    entriesByDocIdx[d] = entry
+                }
+            }
+        }
         isSortedDirty = false
     }
 
@@ -445,6 +457,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
             nativeEntries.removeAll(keepingCapacity: false)
             sortedNativeCache.removeAll(keepingCapacity: false)
             sortedDocIndicesCache.removeAll(keepingCapacity: false)
+            entriesByDocIdx.removeAll(keepingCapacity: false)
             unreferencedNativeDocs = 0
             #else
             entries.removeAll(keepingCapacity: false)
@@ -1126,29 +1139,35 @@ public final class WorkspaceIndex: @unchecked Sendable {
         let canUseFoldedBloom = queryBloom != 0 && foldedQuery.utf8.allSatisfy { $0 < 0x80 }
 
         #if canImport(IridescenceNativeCore)
+        let scopeUTF8: (logicalPrefix: [UInt8], canonicalPrefix: [UInt8])? = scope.map {
+            (Array($0.logicalPrefix.utf8), Array($0.canonicalPrefix.utf8))
+        }
+        let foldedBytes = Array(foldedQuery.utf8)
+        let queryBloom256: IrBloom256 = foldedBytes.count >= 2
+            ? foldedBytes.withUnsafeBufferPointer { buf in
+                ir_bloom256_compute(buf.baseAddress, buf.count)
+            }
+            : IrBloom256()
+        let hasQueryBloom256 = foldedBytes.count >= 2 && (queryBloom256.w.0 | queryBloom256.w.1 | queryBloom256.w.2 | queryBloom256.w.3) != 0
+        let canUseFoldedBloom256 = hasQueryBloom256 && foldedBytes.allSatisfy { $0 < 0x80 }
+
         return lock.withLock {
             guard !Task.isCancelled, let idx = nativeIndex else { return [] }
             rebuildSortedNativeIfNeededLocked()
 
-            var entryByDocIdx: [UInt32: NativeDocEntry] = [:]
             let activeIndices: [UInt32]
-            if let scope {
+            if let scopeUTF8 {
                 var filteredIndices: [UInt32] = []
                 filteredIndices.reserveCapacity(sortedNativeCache.count)
                 for entry in sortedNativeCache {
-                    if !entry.logicalPathTrimmed.hasPrefix(scope.logicalPrefix) {
-                        guard entry.canonicalPathTrimmed.hasPrefix(scope.canonicalPrefix) else { continue }
+                    if !entry.logicalPathTrimmedUTF8.starts(with: scopeUTF8.logicalPrefix) {
+                        guard entry.canonicalPathTrimmedUTF8.starts(with: scopeUTF8.canonicalPrefix) else { continue }
                     }
                     filteredIndices.append(entry.docIdx)
-                    entryByDocIdx[entry.docIdx] = entry
                 }
                 activeIndices = filteredIndices
             } else {
                 activeIndices = sortedDocIndicesCache
-                entryByDocIdx.reserveCapacity(sortedNativeCache.count)
-                for entry in sortedNativeCache {
-                    entryByDocIdx[entry.docIdx] = entry
-                }
             }
 
             guard !activeIndices.isEmpty else { return [] }
@@ -1161,7 +1180,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
 
             var cursorDocPos: UInt32 = 0
             var cursorPagePos: UInt32 = 0
-            let needleBytes = queryIsASCII ? queryLowerASCII : Array(foldedQuery.utf8)
+            let needleBytes = queryIsASCII ? queryLowerASCII : foldedBytes
 
             while cursorDocPos < docCount && matches.count < maxResults {
                 if Task.isCancelled { return [] }
@@ -1180,9 +1199,9 @@ public final class WorkspaceIndex: @unchecked Sendable {
                                 cursorPagePos,
                                 nBuf.baseAddress,
                                 UInt32(nBuf.count),
-                                queryBloom,
+                                queryBloom256,
                                 queryIsASCII,
-                                canUseFoldedBloom || (queryIsASCII && queryBloom != 0),
+                                canUseFoldedBloom256 || (queryIsASCII && hasQueryBloom256),
                                 remainingNeeded,
                                 UInt32(hitCap),
                                 outBuf.baseAddress,
@@ -1197,7 +1216,8 @@ public final class WorkspaceIndex: @unchecked Sendable {
                 for hIdx in 0..<Int(returnedHits) {
                     if Task.isCancelled { return [] }
                     let hit = hitBuffer[hIdx]
-                    guard let entry = entryByDocIdx[hit.doc_idx] else { continue }
+                    let dPos = Int(hit.doc_idx)
+                    guard dPos < entriesByDocIdx.count, let entry = entriesByDocIdx[dPos] else { continue }
 
                     var pagePtr: UnsafePointer<UInt8>?
                     var pageLen: UInt32 = 0
@@ -1225,13 +1245,21 @@ public final class WorkspaceIndex: @unchecked Sendable {
                         ))
                         if matches.count >= maxResults { return matches }
                     } else {
-                        // Unicode candidate: decode page once, lazily cache folded Bloom64 in C slab, and verify via Foundation ICU.
+                        // Unicode candidate: decode page once, lazily cache folded Bloom256 in C slab, and verify via Foundation ICU.
                         let pageText = String(decoding: UnsafeBufferPointer(start: base, count: Int(pageLen)), as: UTF8.self)
-                        if canUseFoldedBloom && (pageFlags & UInt8(IR_PAGE_FLAG_BLOOM_VALID)) == 0 {
+                        if canUseFoldedBloom256 && (pageFlags & UInt8(IR_PAGE_FLAG_BLOOM_VALID)) == 0 {
                             let folded = pageText.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-                            let pageBloom = Self.computeFoldedBloom64(folded)
-                            ir_index_set_page_bloom(idx, hit.doc_idx, hit.page_idx, pageBloom)
-                            if (pageBloom & queryBloom) != queryBloom {
+                            let pageBloom = folded.utf8.withContiguousStorageIfAvailable { buf in
+                                ir_bloom256_compute(buf.baseAddress, buf.count)
+                            } ?? {
+                                let arr = Array(folded.utf8)
+                                return arr.withUnsafeBufferPointer { ir_bloom256_compute($0.baseAddress, $0.count) }
+                            }()
+                            ir_index_set_page_bloom256(idx, hit.doc_idx, hit.page_idx, pageBloom)
+                            if ((pageBloom.w.0 & queryBloom256.w.0) != queryBloom256.w.0) ||
+                               ((pageBloom.w.1 & queryBloom256.w.1) != queryBloom256.w.1) ||
+                               ((pageBloom.w.2 & queryBloom256.w.2) != queryBloom256.w.2) ||
+                               ((pageBloom.w.3 & queryBloom256.w.3) != queryBloom256.w.3) {
                                 continue
                             }
                         }

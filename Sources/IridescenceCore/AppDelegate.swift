@@ -567,7 +567,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         splitViewController.splitView = readerSplit
         for pane in [explorerSplitItem, readerSplitItem, inspectorSplitItem] {
             pane?.titlebarSeparatorStyle = .none
-            if #available(macOS 26.0, *) { pane?.automaticallyAdjustsSafeAreaInsets = false }
+            pane?.automaticallyAdjustsSafeAreaInsets = false
         }
         splitViewController.addSplitViewItem(explorerSplitItem)
         splitViewController.addSplitViewItem(readerSplitItem)

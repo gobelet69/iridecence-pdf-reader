@@ -52,8 +52,12 @@ static inline const uint8_t *ir_resolve_ptr(const IrNativeIndex *idx, uint64_t t
 
 static bool ir_valid_utf8(const uint8_t *s, size_t len) {
     if (len == 0) return true;
-    // Fast-path: if purely ASCII, single SIMD pass validates UTF-8 in full!
+    // Fast-path: if purely ASCII, single ARM64/NEON SIMD pass validates UTF-8 in full!
+#if defined(__aarch64__)
+    if (ir_is_ascii_arm64(s, len)) return true;
+#else
     if (ir_is_ascii(s, len)) return true;
+#endif
 
     size_t i = 0;
     while (i < len) {
@@ -225,11 +229,11 @@ int32_t ir_index_add_doc(
         idx->slab_used += plen;
 
         bool is_ascii = false;
-        uint64_t b64 = ir_neon_ascii_bloom64(idx->slab + toff, plen, &is_ascii);
+        IrBloom256 b256 = ir_neon_ascii_bloom256(idx->slab + toff, plen, &is_ascii);
 
         IrPageDesc desc;
         memset(&desc, 0, sizeof(desc));
-        desc.bloom64 = b64;
+        desc.bloom = b256;
         desc.text_offset = toff;
         desc.text_len = plen;
         desc.doc_idx = doc_idx;
@@ -322,11 +326,11 @@ static int ir_index_parse_iridx1_internal(IrNativeIndex *idx, const uint8_t *blo
             }
 
             bool is_ascii = false;
-            uint64_t b64 = ir_neon_ascii_bloom64(scan_ptr, tlen, &is_ascii);
+            IrBloom256 b256 = ir_neon_ascii_bloom256(scan_ptr, tlen, &is_ascii);
 
             IrPageDesc desc;
             memset(&desc, 0, sizeof(desc));
-            desc.bloom64 = b64;
+            desc.bloom = b256;
             desc.text_offset = stored_text_off;
             desc.text_len = tlen;
             desc.doc_idx = d;
@@ -524,17 +528,17 @@ int ir_index_get_page_slice(
     return 0;
 }
 
-void ir_index_set_page_bloom(
+void ir_index_set_page_bloom256(
     IrNativeIndex *idx,
     uint32_t doc_idx,
     uint32_t page_idx,
-    uint64_t bloom64
+    IrBloom256 bloom
 ) {
     if (!idx || doc_idx >= idx->doc_count) return;
     const IrDocDesc *doc = &idx->docs[doc_idx];
     if (page_idx >= doc->page_count) return;
     IrPageDesc *pg = &idx->pages[doc->first_page_idx + page_idx];
-    pg->bloom64 = bloom64;
+    pg->bloom = bloom;
     pg->flags |= IR_PAGE_FLAG_BLOOM_VALID;
 }
 
@@ -546,7 +550,7 @@ uint32_t ir_index_search_batch(
     uint32_t start_page_pos,
     const uint8_t *needle_lower,
     uint32_t nlen,
-    uint64_t query_bloom,
+    IrBloom256 query_bloom,
     bool query_is_ascii,
     bool has_valid_query_bloom,
     uint32_t max_confirmed_hits,
@@ -585,7 +589,10 @@ uint32_t ir_index_search_batch(
             bool bloom_valid = (pg->flags & IR_PAGE_FLAG_BLOOM_VALID) != 0;
 
             if (has_valid_query_bloom && bloom_valid) {
-                if ((pg->bloom64 & query_bloom) != query_bloom) {
+                if (((pg->bloom.w[0] & query_bloom.w[0]) ^ query_bloom.w[0]) |
+                    ((pg->bloom.w[1] & query_bloom.w[1]) ^ query_bloom.w[1]) |
+                    ((pg->bloom.w[2] & query_bloom.w[2]) ^ query_bloom.w[2]) |
+                    ((pg->bloom.w[3] & query_bloom.w[3]) ^ query_bloom.w[3])) {
                     continue;
                 }
             }

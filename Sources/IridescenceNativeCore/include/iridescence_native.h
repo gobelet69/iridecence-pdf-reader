@@ -26,6 +26,17 @@ extern "C" {
 // Returns 1 if all bytes in [buf, buf+len) are < 0x80, else 0.
 int ir_is_ascii(const uint8_t *buf, size_t len);
 
+typedef struct {
+    uint64_t w[4];
+} IrBloom256;
+
+// Computes 256-bit bigram Bloom filter on already-folded/lowercased bytes.
+IrBloom256 ir_bloom256_compute(const uint8_t *buf, size_t len);
+
+// Computes 256-bit ASCII-lowercased bigram Bloom filter if all bytes are ASCII.
+// Sets *out_is_ascii to true/false. Returns zeroed filter if non-ASCII or len < 2.
+IrBloom256 ir_neon_ascii_bloom256(const uint8_t *buf, size_t len, bool *out_is_ascii);
+
 // Computes 64-bit ASCII-lowercased bigram Bloom mask if all bytes are ASCII.
 // Sets *out_is_ascii to true/false. Returns 0 if non-ASCII or len < 2.
 uint64_t ir_neon_ascii_bloom64(const uint8_t *buf, size_t len, bool *out_is_ascii);
@@ -49,13 +60,13 @@ size_t ir_utf8_collapse_ws(const uint8_t *src, size_t len, uint8_t *dst);
 typedef struct IrNativeIndex IrNativeIndex;
 
 typedef struct {
-    uint64_t bloom64;
-    uint64_t text_offset;
-    uint32_t text_len;
-    uint32_t doc_idx;
-    uint32_t page_idx;
-    uint8_t  flags;
-    uint8_t  reserved[7];
+    IrBloom256 bloom;
+    uint64_t   text_offset;
+    uint32_t   text_len;
+    uint32_t   doc_idx;
+    uint32_t   page_idx;
+    uint8_t    flags;
+    uint8_t    reserved[7];
 } IrPageDesc;
 
 typedef struct {
@@ -141,12 +152,12 @@ int ir_index_get_page_slice(
     uint8_t *out_flags
 );
 
-// Sets lazily computed folded Bloom64 for a non-ASCII page so subsequent Unicode queries skip it in O(1).
-void ir_index_set_page_bloom(
+// Sets lazily computed folded Bloom256 for a non-ASCII page so subsequent Unicode queries skip it in O(1).
+void ir_index_set_page_bloom256(
     IrNativeIndex *idx,
     uint32_t doc_idx,
     uint32_t page_idx,
-    uint64_t bloom64
+    IrBloom256 bloom
 );
 
 // Batch search across sorted doc indices `sorted_doc_indices[0..doc_count)` starting at
@@ -163,7 +174,7 @@ uint32_t ir_index_search_batch(
     uint32_t start_page_pos,
     const uint8_t *needle_lower,
     uint32_t nlen,
-    uint64_t query_bloom,
+    IrBloom256 query_bloom,
     bool query_is_ascii,
     bool has_valid_query_bloom,
     uint32_t max_confirmed_hits,

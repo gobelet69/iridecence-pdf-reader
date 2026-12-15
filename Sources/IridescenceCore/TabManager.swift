@@ -105,8 +105,8 @@ public final class TabManager {
     private var accessCounter: UInt64 = 0
 
     public static let maxClosedTabs: Int = 25
-    /// Adaptive resident PDFDocument budget for 8 GB Apple Silicon unified memory (full eviction under memory pressure).
-    public static let maxResidentCleanDocuments: Int = ProcessInfo.processInfo.physicalMemory <= 9_000_000_000 ? 6 : 10
+    /// Adaptive resident PDFDocument budget for 8 GB Apple Silicon unified memory (active + 2 MRU clean tabs; full eviction under memory pressure).
+    public static let maxResidentCleanDocuments: Int = ProcessInfo.processInfo.physicalMemory <= 9_000_000_000 ? 3 : 8
 
     public init() {}
 

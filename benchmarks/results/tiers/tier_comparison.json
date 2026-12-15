@@ -1,0 +1,72 @@
+{
+  "tiers": [
+    {
+      "tier": "tier1_macos14_portable",
+      "deployment_target": "14.0",
+      "arch": "arm64",
+      "c_flags": "-O3",
+      "swift_opt": "-O",
+      "lto": "NO",
+      "binary_bytes": "2039600",
+      "text_bytes": "983040",
+      "data_bytes": "81920",
+      "build_sec": "23.489",
+      "search_ascii_5k_ms": "0.1755",
+      "search_miss_5k_ms": "0.1199",
+      "fs_scan_10k_ms": "12.6991",
+      "warm_reload_1k_ms": "31.6290",
+      "ocr_ms": "103.7255"
+    },
+    {
+      "tier": "tier2_macos26_arm64",
+      "deployment_target": "26.0",
+      "arch": "arm64",
+      "c_flags": "-O3",
+      "swift_opt": "-O",
+      "lto": "NO",
+      "binary_bytes": "2054992",
+      "text_bytes": "983040",
+      "data_bytes": "65536",
+      "build_sec": "25.443",
+      "search_ascii_5k_ms": "0.1716",
+      "search_miss_5k_ms": "0.3783",
+      "fs_scan_10k_ms": "12.6795",
+      "warm_reload_1k_ms": "32.2441",
+      "ocr_ms": "93.9398"
+    },
+    {
+      "tier": "tier3_apple_m2_O",
+      "deployment_target": "26.0",
+      "arch": "arm64",
+      "c_flags": "-O3 -mcpu=apple-m2",
+      "swift_opt": "-O",
+      "lto": "YES_THIN",
+      "binary_bytes": "2054592",
+      "text_bytes": "983040",
+      "data_bytes": "65536",
+      "build_sec": "24.748",
+      "search_ascii_5k_ms": "0.1712",
+      "search_miss_5k_ms": "0.3904",
+      "fs_scan_10k_ms": "12.3068",
+      "warm_reload_1k_ms": "31.9864",
+      "ocr_ms": "94.3800"
+    },
+    {
+      "tier": "tier3_apple_m2_Osize",
+      "deployment_target": "26.0",
+      "arch": "arm64",
+      "c_flags": "-O3 -mcpu=apple-m2",
+      "swift_opt": "-Osize",
+      "lto": "YES_THIN",
+      "binary_bytes": "2121808",
+      "text_bytes": "835584",
+      "data_bytes": "65536",
+      "build_sec": "22.831",
+      "search_ascii_5k_ms": "0.1749",
+      "search_miss_5k_ms": "0.1204",
+      "fs_scan_10k_ms": "13.2998",
+      "warm_reload_1k_ms": "32.0964",
+      "ocr_ms": "78.8800"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+tier,deployment_target,arch,c_flags,swift_opt,lto,binary_bytes,text_bytes,data_bytes,build_sec,search_ascii_5k_ms,search_miss_5k_ms,fs_scan_10k_ms,warm_reload_1k_ms,ocr_ms
+tier1_macos14_portable,14.0,arm64,"-O3",-O,NO,2039600,983040,81920,23.489,0.1755,0.1199,12.6991,31.6290,103.7255
+tier2_macos26_arm64,26.0,arm64,"-O3",-O,NO,2054992,983040,65536,25.443,0.1716,0.3783,12.6795,32.2441,93.9398
+tier3_apple_m2_O,26.0,arm64,"-O3 -mcpu=apple-m2",-O,YES_THIN,2054592,983040,65536,24.748,0.1712,0.3904,12.3068,31.9864,94.3800
+tier3_apple_m2_Osize,26.0,arm64,"-O3 -mcpu=apple-m2",-Osize,YES_THIN,2121808,835584,65536,22.831,0.1749,0.1204,13.2998,32.0964,78.8800

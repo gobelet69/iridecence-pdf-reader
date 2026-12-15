@@ -59,7 +59,7 @@ if [ "${SDK_VERSION%%.*}" -ge 26 ]; then
     ICON_NAME="AppIcon"
 fi
 xcrun actool "${ASSET_ARGS[@]}" --compile "$ASSET_OUTPUT" --platform macosx \
-    --minimum-deployment-target 14.0 --output-partial-info-plist "$ASSET_OUTPUT/partial.plist" \
+    --minimum-deployment-target 26.0 --output-partial-info-plist "$ASSET_OUTPUT/partial.plist" \
     --output-format human-readable-text --warnings --errors
 test -s "$ASSET_OUTPUT/Assets.car"
 cp "$ASSET_OUTPUT/Assets.car" "$APP_BUNDLE/Contents/Resources/"
@@ -94,7 +94,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << PLIST
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
+    <string>26.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>

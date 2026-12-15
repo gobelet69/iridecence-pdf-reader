@@ -1,0 +1,108 @@
+=== BASELINE BINARY ===
+-rwxr-xr-x@ 1 theodeville  staff  1856752 Dec 15 00:22 artifacts/baseline/Iridescence PDF Reader Baseline.app/Contents/MacOS/Iridescence
+bytes=1856752
+Non-fat file: artifacts/baseline/Iridescence PDF Reader Baseline.app/Contents/MacOS/Iridescence is architecture: arm64
+Segment __PAGEZERO: 4294967296 (zero fill) 
+Segment __TEXT: 884736
+	Section __text: 731476
+	Section __stubs: 4572
+	Section __objc_stubs: 16960
+	Section __objc_methlist: 8096
+	Section __swift5_entry: 8
+	Section __const: 11568
+	Section __constg_swiftt: 4268
+	Section __swift5_typeref: 4318
+	Section __swift5_builtin: 280
+	Section __swift5_reflstr: 6442
+	Section __swift5_fieldmd: 6416
+	Section __swift5_assocty: 576
+	Section __swift5_proto: 400
+	Section __swift5_types: 376
+	Section __objc_classname: 3153
+	Section __objc_methname: 32574
+	Section __cstring: 18125
+	Section __objc_methtype: 10652
+	Section __swift5_mpenum: 16
+	Section __swift5_capture: 1820
+	Section __swift5_protos: 4
+	Section __swift_as_entry: 64
+	Section __swift_as_ret: 20
+	Section __swift_as_cont: 132
+	Section __unwind_info: 7616
+	Section __eh_frame: 6036
+	total 875968
+Segment __DATA_CONST: 16384
+	Section __const: 8544
+	Section __objc_classlist: 392
+	Section __objc_protolist: 272
+	Section __objc_imageinfo: 8
+	Section __got: 4328
+	total 13544
+Segment __DATA: 98304
+	Section __objc_const: 38056
+	Section __objc_selrefs: 7720
+	Section __objc_protorefs: 136
+	Section __objc_classrefs: 632
+	Section __objc_data: 9568
+	Section __data: 13400
+	Section __bss: 12672 (zerofill)
+	Section __common: 352 (zerofill)
+	total 82536
+Segment __LINKEDIT: 884736
+total 4296851456
+=== EXTREME BINARY ===
+-rwxr-xr-x@ 1 theodeville  staff  2053008 Dec 15 01:15 artifacts/extreme/Iridescence PDF Reader Extreme.app/Contents/MacOS/Iridescence
+bytes=2053008
+Non-fat file: artifacts/extreme/Iridescence PDF Reader Extreme.app/Contents/MacOS/Iridescence is architecture: arm64
+Segment __PAGEZERO: 4294967296 (zero fill) 
+Segment __TEXT: 983040
+	Section __text: 814604
+	Section __stubs: 5328
+	Section __objc_stubs: 17216
+	Section __objc_methlist: 8400
+	Section __swift5_entry: 8
+	Section __const: 12568
+	Section __constg_swiftt: 5136
+	Section __swift5_typeref: 5242
+	Section __swift5_builtin: 300
+	Section __swift5_reflstr: 7524
+	Section __swift5_fieldmd: 7640
+	Section __swift5_assocty: 576
+	Section __swift5_proto: 408
+	Section __swift5_types: 440
+	Section __objc_classname: 4307
+	Section __objc_methname: 33598
+	Section __cstring: 18584
+	Section __objc_methtype: 10637
+	Section __swift5_mpenum: 16
+	Section __swift5_capture: 2084
+	Section __swift5_protos: 4
+	Section __swift_as_entry: 68
+	Section __swift_as_ret: 20
+	Section __swift_as_cont: 136
+	Section __unwind_info: 8392
+	Section __eh_frame: 7724
+	total 970960
+Segment __DATA_CONST: 32768
+	Section __const: 13464
+	Section __objc_classlist: 480
+	Section __objc_protolist: 288
+	Section __objc_imageinfo: 8
+	Section __objc_protorefs: 144
+	Section __got: 5616
+	total 20000
+Segment __DATA: 65536
+	Section __objc_const: 20312
+	Section __objc_selrefs: 7784
+	Section __objc_data: 10880
+	Section __data: 11992
+	Section __bss: 12928 (zerofill)
+	Section __common: 368 (zerofill)
+	total 64264
+Segment __LINKEDIT: 983040
+total 4297031680
+=== EXTREME DSYM ===
+total 12872
+drwxr-xr-x@ 3 theodeville  staff       96 Dec 15 01:15 .
+drwxr-xr-x@ 4 theodeville  staff      128 Dec 15 01:15 ..
+-rw-r--r--@ 1 theodeville  staff  6589248 Dec 15 01:15 Iridescence
