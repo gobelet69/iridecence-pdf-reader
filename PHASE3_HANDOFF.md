@@ -31,7 +31,7 @@ Build **Iridescence PDF Reader Extreme III**, an adaptive Apple Silicon (M1–M5
   - [x] Built `artifacts/extreme-v3/Iridescence PDF Reader Extreme III.app` (`com.iridecence.pdfreader.extreme3`, `iridescence-reader-extreme3`, `minos 26.0`, thin `arm64`, `0` post-M1 insns, `Iridescence.dSYM`, valid codesign).
   - [x] `swift test` (`63/63`), `./scripts/verify.sh` (all gates pass), ASan (`16/16`), TSan (`11/11`), `100,000` native ASan+UBSan fuzz + `50,000` coverage-guided (`355` edges) + `8,198` guard pages + `432` Unicode checks (`0` FN/FP).
   - [x] Normalized 4-way Visual QA (`31/31` `dim_match: True`, `22/31` screens `0.000%` diff vs Extreme II).
-- **Stage 6 (18 Remaining Reports & Final Gate Commit)**: `IN PROGRESS`
+- **Stage 6 (All 20 Reports & Final Gate Verification)**: `COMPLETE`
 
 ## 4. Latest Validated Results (Stage 3–5 vs Baseline / Extreme II)
 - **Global Score**: Original `100` → Extreme I `272.9` → Extreme II `391.99` → **Extreme III `415.11`** (capped 15x; uncapped `880.9`). Real-world (no microbench): `100` → `174.64` → `305.49` → **`340.75`**. Phase III Daily Efficiency Score: **`196.44`** (vs Extreme II `100.0`).
@@ -52,7 +52,7 @@ Build **Iridescence PDF Reader Extreme III**, an adaptive Apple Silicon (M1–M5
 3. Multi-hour `15m–8h` runs are supported by `phase3_endurance_harness.swift` CLI flags (`--scenario`, `--duration`) but not run in-session due to wall-clock constraints; `powermetrics` unavailable without root; macOS 26.0 verified statically (`minos 26.0`, runtime tested on macOS 27.0 / M2 8 GB only).
 
 ## 7. Next Exact Action
-Author all 18 remaining Phase III markdown reports, complete Final Gate verification, and commit documentation.
+Phase III complete on branch `experimental/extreme-adaptive-efficiency`. Optional user follow-ups outside interactive session scope: multi-hour endurance soaks (`15m–8h` via `benchmarks/phase3_endurance_harness.swift`), privileged `powermetrics` wattage telemetry (`sudo`), and physical validation on macOS 26.0 / M1 / M3 / M4 / M5 hardware.
 
 ## 8. Resume Commands
 ```bash

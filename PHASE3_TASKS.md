@@ -32,4 +32,4 @@
 - [x] **5.1** Competitor benchmarks (Apple Preview vs Baseline vs Extreme II vs Extreme III across `100p`/`500p`/`2500p`; Skim/PDF Expert/Acrobat unavailable/uninstalled).
 - [x] **5.2** Reproducible Global Score (`415.11` capped 15x, `340.75` real-world no microbench) + Phase III Daily Efficiency Score (`196.44` vs Extreme II=100) + 5 SVG charts.
 - [x] **5.4** Build & verify `artifacts/extreme-v3/Iridescence PDF Reader Extreme III.app` (`com.iridecence.pdfreader.extreme3`, `iridescence-reader-extreme3`), `Iridescence.dSYM`, `scripts/rollback.sh`, verify original (`b7989c2`) & prior bundles intact.
-- [ ] **5.5** Deliver all 20 Phase III reports + Final Gate verification.
+- [x] **5.5** Deliver all 20 Phase III reports + Final Gate verification (`4074acc` + final docs commit).

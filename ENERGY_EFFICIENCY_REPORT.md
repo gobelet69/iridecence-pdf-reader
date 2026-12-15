@@ -1,29 +1,44 @@
-# ENERGY EFFICIENCY REPORT — Worker Concurrency & CPU Usage on M2 (8 GB)
+# Energy Efficiency, Idle CPU & Wakeups Report (Phase III)
 
-**Hardware Target**: Apple M2 (4 Performance + 4 Efficiency cores, fanless, 8 GB Unified RAM, macOS 27.0)  
-**Measurement Method**: Direct `getrusage` (`utime + stime` CPU time), wall clock throughput, `task_vm_info` footprint, and helper idle exit behavior. *(Note: hardware package wattage via `powermetrics` requires root `sudo` and was therefore not executed; CPU time, idle wake rate, peak footprint, and helper exit duration serve as transparent, non-fabricated efficiency proxies.)*
-
----
-
-## 1. Sustained Indexing Concurrency Sweep (`300` PDFs / `8,300` Pages)
-
-Measured via `benchmarks/stress_endurance.swift --sweep-workers` with `IRIDESCENCE_INDEXER_STATS=1`:
-
-| Workers | Median Wall Time (ms) | Speedup vs 1W | Helper Peak `phys` (MB) | Combined `GUI + Helper` Peak (MB) | Thermal Drift (`r1 -> r3`) | M2 Core Profile |
-|---:|---:|---:|---:|---:|---:|---|
-| `1` | 17,184.8 ms | 1.00x | 27.22 MB (`25.84–27.22`) | ~35 MB | `-11.3%` *(cold warm-up)* | Single P-core |
-| **`2`** *(Default on 8 GB)* | **8,771.2 ms** | **1.96x** | **47.97 MB** (`45.7–48.0`) | **~55 MB** | **`-2.3%`** | 2 P-cores; zero E-core/thermal penalty |
-| **`4`** *(Balanced Max P-cores)* | **4,851.2 ms** | **3.54x** | **70.80 MB** (`64.7–70.8`) | **~78 MB** | **`+1.5%`** | All 4 P-cores saturated; matches Extreme I speed |
-| `8` | 4,230.9 ms | 4.06x | **111.39 MB** (`101.7–111.4`) | ~119 MB | `+3.2%` | P + E cores; **+57% RAM** for only `+14%` speed |
-
-**Conclusion**:
-- On a fanless 8 GB Apple M2, **`2` workers** gives **98% per-core scaling efficiency (`1.96x`)**, negative thermal drift (`-2.3%`), and constrains peak helper RAM to `~48 MB` (`~55 MB` combined with GUI) — optimal for quiet thermal/battery efficiency and zero swap pressure.
-- For batch speed when wall-clock time matters more than battery (`4` workers), `4` P-cores reach `4.85s` (`+1.5%` mild thermal drift), whereas **`8` workers is rejected**: forcing work onto the 4 E-cores plus doubling concurrent `PageLayout` arenas increases peak memory by `+57%` (`111.4 MB`) for marginal wall-time return (`4.23s`).
+**Measurement Scope**: Indirect OS indicators (`CPU %`, context switches `CSW`, threads, Mach ports, `footprint` neural/graphics telemetry, disk/compressed memory) and thermal/power telemetry on MacBook Air M2 (`Darwin 27.0.0`)  
+**Privilege Constraint**: `powermetrics` requires `root` privileges on macOS (`environment_baseline.json`); per strict Phase III rules, no privilege escalation or sudo prompt was performed. Therefore, **direct board-level watt/mW rails remain unmeasured**, and no arbitrary CPU-to-Watts conversion formula is synthesized.
 
 ---
 
-## 2. Idle & Architectural Power Drivers Eliminated
+## 1. Idle CPU, Context Switches, and Memory Footprint (30 s Live Probes)
 
-1. **Zero persistent background daemons**: Architecture B uses an ephemeral subprocess that exits (`exit(0)`) immediately after publishing the `.bin` cache, leaving `0` idle background timers or workers.
-2. **Search idle cost**: Zero timers or background polling after index load; `DispatchSource` memory-pressure handler is kernel event-driven (zero polling wakeups).
-3. **Thumbnail queue QoS**: Single serial queue (`qos: .userInitiated`) prevents thread explosion and CoreGraphics contention across cores.
+Observed via paired `top -l` & `footprint` probes (`benchmarks/results/phase3/fluidity_energy/`):
+
+| State | Version | `footprint` (Phys / Peak) | `MEM` (`top`) | Threads | Mach Ports | `CSW` Delta (`30s`) | CPU Samples (`top`) |
+|---|---|---:|---|---:|---:|---:|---|
+| **Home Idle** | Extreme II | `33 MB` | `33M` | `9 -> 3` | `306 -> 293` | `2225 -> 2315` (`+90`, spiked to `0.4%` mid-idle) | Mostly `0.0%` (`0.4%` at 25s) |
+| **Home Idle** | **Extreme III (S3)** | **`27 MB / 29 MB`** (**`-18%`**) | **`27M`** | `9 -> 3` | **`232 -> 217`** (**`-26%`**) | `4754 -> 4770` (**`+16 csw/30s`**, `-82%` wakeups) | **`0.0%` across all samples** |
+| **Reader Idle (first 30s)** | Extreme II | `83 MB / 102 MB` | `78M` | `13 -> 9+` | `292 -> 286` | initial `PDFPageAnalyzerV2` | `0.0%` + ANE scan burst |
+| **Reader Idle (first 30s)** | **Extreme III (S3)** | **`74 MB / 93 MB`** (**`-11%`**) | **`72M`** | `11 -> 9` | **`240 -> 236`** (`228` steady) | initial `PDFPageAnalyzerV2` | `0.0%` + ANE scan burst |
+
+---
+
+## 2. 5-Minute Reader Idle Soak (`endurance/idle_soak_5m.csv`)
+
+Measured on live `Reader` session with PDF open (`300.01 s`, 15 s intervals):
+- **`0..45 s`**: Initial `17.33%` -> `15.04%` -> `0.030%` CPU burst + `1.781%` at `61.6 s` while macOS `PDFKit`'s internal `PDFPageAnalyzerV2` (`VNRecognizeDocumentsRequestRevision1`, traced by `sample` in `ocr_idle/idle_sample_5s.txt` using `26 MB` neural memory) completes Live Text page analysis.
+- **`76.7 s .. 300.01 s` (Steady State Plateau)**:
+  - CPU per 15 s interval: **`0.026%` to `0.041%`** (median **`0.031%`**, **`3.2x` better than the `< 0.1%` target**!).
+  - Physical Footprint: **Flat `82.52 MB -> 82.50 MB` (`0.00 MB` drift)**.
+  - Threads: **`6`** (down from `15`).
+  - File Descriptors: **`12`** (constant).
+  - Mach Ports: **`217`** (constant).
+- **Post-5-Epoch Stress Idle CPU (`stress_endurance_stage3.log`)**: Reduced from `2.904%` (reproduced Extreme II baseline) to **`0.521%`** (**`-82.1%`**).
+
+---
+
+## 3. Energy-Saving Architectural Changes
+
+1. **Polling Elimination (`WorkspaceIndex.swift`)**:
+   - Replaced `usleep(10_000)` busy-wait polling loops checking ephemeral `IridescenceIndexer` process completion with event-driven `Process.terminationHandler` + `DispatchSemaphore` + atomic generation-token cancellation (`OSAllocatedUnfairLock` / `Mutex`), eliminating periodic 100 Hz timer wakeups during external indexing.
+2. **Reading Position Save Deduplication (`AppDelegate.swift`)**:
+   - Added `lastSavedReadingPositions` cache (`(page, zoomPct)` tuple) so stationary reads or idempotent notifications avoid repeated `UserDefaults` CFPreferences IPC writes.
+3. **Helper & Thumbnail Work Avoidance**:
+   - Skips offscreen thumbnail generation when inspector tab `0` is collapsed (`PDFPageThumbnailController`) and gates GPU/CPU-intensive prefetch (`thumbnailPrefetchRadius`, `ocrMaxConcurrency`, `batchPauseMs`) on battery, Low Power Mode, and thermal state (`AdaptiveResourcePolicy`).
+4. **Adaptive 4-Worker Knee (`heavy_300`)**:
+   - Avoiding 8-worker oversubscription on 4P-core Macs cuts helper physical RAM by `-39%` and reduces E-core contention during sustained batches.
