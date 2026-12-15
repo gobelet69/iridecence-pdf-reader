@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import PDFKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import IridescenceCore
 
@@ -161,5 +162,34 @@ final class Phase3AdaptiveTests: XCTestCase {
         XCTAssertTrue(res.text.contains("2026"))
         XCTAssertTrue(res.text.contains("Résumé"))
         XCTAssertTrue(res.text.contains("façade"))
+    }
+
+    @MainActor
+    func testOpenPanelReusedAndReconfiguredCleanly() {
+        let savedTabsEnabled = SettingsManager.shared.documentTabsEnabled
+        defer { SettingsManager.shared.documentTabsEnabled = savedTabsEnabled }
+
+        let app = AppDelegate()
+        SettingsManager.shared.documentTabsEnabled = true
+        let pdfPanel = app.preparedOpenPanel(forFolders: false)
+        XCTAssertTrue(pdfPanel.canChooseFiles)
+        XCTAssertFalse(pdfPanel.canChooseDirectories)
+        XCTAssertTrue(pdfPanel.allowsMultipleSelection)
+        XCTAssertEqual(pdfPanel.allowedContentTypes, [.pdf])
+
+        let folderPanel = app.preparedOpenPanel(forFolders: true)
+        XCTAssertTrue(pdfPanel === folderPanel, "Expected cached NSOpenPanel instance to be reused")
+        XCTAssertFalse(folderPanel.canChooseFiles)
+        XCTAssertTrue(folderPanel.canChooseDirectories)
+        XCTAssertFalse(folderPanel.allowsMultipleSelection)
+        XCTAssertTrue(folderPanel.allowedContentTypes.isEmpty)
+
+        SettingsManager.shared.documentTabsEnabled = false
+        let pdfPanel2 = app.preparedOpenPanel(forFolders: false)
+        XCTAssertTrue(pdfPanel === pdfPanel2, "Expected cached NSOpenPanel instance to be reused")
+        XCTAssertTrue(pdfPanel2.canChooseFiles)
+        XCTAssertFalse(pdfPanel2.canChooseDirectories)
+        XCTAssertFalse(pdfPanel2.allowsMultipleSelection)
+        XCTAssertEqual(pdfPanel2.allowedContentTypes, [.pdf])
     }
 }

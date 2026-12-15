@@ -257,6 +257,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var pendingPDFSaves: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var memoryPressureSource: DispatchSourceMemoryPressure?
     private var lastSavedReadingPositions: [String: (page: Int, zoomPct: Int)] = [:]
+    private var cachedOpenPanel: NSOpenPanel?
+    private var isPresentingOpenPanel = false
+    private var openPanelPrewarmTask: Task<Void, Never>?
 
     public override init() {
         super.init()
@@ -308,6 +311,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             VisualQAHarness.runTabsVisualQA(app: self)
         } else if env["IRIDESCENCE_VISUAL_QA_OCR"] != nil {
             VisualQAHarness.runOCRVisualQA(app: self)
+        } else {
+            scheduleOpenPanelPrewarmIfInteractive()
+        }
+    }
+
+    private func scheduleOpenPanelPrewarmIfInteractive() {
+        guard cachedOpenPanel == nil,
+              contentMode == .home,
+              NSApp.activationPolicy() == .regular else { return }
+        openPanelPrewarmTask?.cancel()
+        openPanelPrewarmTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled,
+                  let self,
+                  self.cachedOpenPanel == nil,
+                  self.contentMode == .home,
+                  !self.isPresentingOpenPanel else { return }
+            self.cachedOpenPanel = NSOpenPanel()
+            self.openPanelPrewarmTask = nil
         }
     }
 
@@ -615,6 +637,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 #if canImport(IridescenceNativeCore)
                 DispatchQueue.global(qos: .utility).async { ir_malloc_pressure_relief() }
                 #endif
+                if source.data.contains(.critical), !self.isPresentingOpenPanel {
+                    self.openPanelPrewarmTask?.cancel()
+                    self.openPanelPrewarmTask = nil
+                    self.cachedOpenPanel = nil
+                }
                 if evicted > 0 {
                     AppLogger.shared.log(.pdf, "Memory pressure: evicted \(evicted) inactive clean tab document(s)")
                 }
@@ -1969,24 +1996,63 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     // MARK: - Menu & Toolbar Actions (@objc Selectors)
 
+    func preparedOpenPanel(forFolders: Bool) -> NSOpenPanel {
+        openPanelPrewarmTask?.cancel()
+        openPanelPrewarmTask = nil
+        let panel = cachedOpenPanel ?? {
+            let created = NSOpenPanel()
+            cachedOpenPanel = created
+            return created
+        }()
+        panel.treatsFilePackagesAsDirectories = false
+        panel.resolvesAliases = true
+        panel.prompt = "Open"
+        panel.message = nil
+        if forFolders {
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.allowedContentTypes = []
+        } else {
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = SettingsManager.shared.documentTabsEnabled
+            panel.allowedContentTypes = [.pdf]
+        }
+        return panel
+    }
+
     @objc public func openDocument(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = SettingsManager.shared.documentTabsEnabled
-        panel.allowedContentTypes = [.pdf]
-        if panel.runModal() == .OK {
-            handleOpenURLs(panel.urls)
+        if isPresentingOpenPanel {
+            cachedOpenPanel?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let panel = preparedOpenPanel(forFolders: false)
+        isPresentingOpenPanel = true
+        panel.begin { [weak self] response in
+            guard let self else { return }
+            let urls = (response == .OK) ? (self.cachedOpenPanel?.urls ?? []) : []
+            self.isPresentingOpenPanel = false
+            guard !urls.isEmpty else { return }
+            self.window?.makeKeyAndOrderFront(nil)
+            self.handleOpenURLs(urls)
         }
     }
 
     @objc public func openFolder(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            openFolder(at: url)
+        if isPresentingOpenPanel {
+            cachedOpenPanel?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let panel = preparedOpenPanel(forFolders: true)
+        isPresentingOpenPanel = true
+        panel.begin { [weak self] response in
+            guard let self else { return }
+            let url = (response == .OK) ? self.cachedOpenPanel?.url : nil
+            self.isPresentingOpenPanel = false
+            guard let url else { return }
+            self.window?.makeKeyAndOrderFront(nil)
+            self.openFolder(at: url)
         }
     }
 
