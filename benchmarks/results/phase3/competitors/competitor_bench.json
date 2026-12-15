@@ -1,0 +1,25 @@
+{"results": [
+  {"app":"Preview","pdf":"100p","phys_footprint_kb":247808,"rss_kb":160352,"threads":"17","ports":"441-","idle_cpu_pct":"48.2"}
+,
+  {"app":"Baseline","pdf":"100p","phys_footprint_kb":97280,"rss_kb":129952,"threads":"9","ports":"233-","idle_cpu_pct":"0.0"}
+,
+  {"app":"Extreme2","pdf":"100p","phys_footprint_kb":109568,"rss_kb":135696,"threads":"13/1","ports":"245+","idle_cpu_pct":"14.4"}
+,
+  {"app":"Extreme3","pdf":"100p","phys_footprint_kb":76800,"rss_kb":124368,"threads":"10","ports":"252-","idle_cpu_pct":"0.0"}
+,
+  {"app":"Preview","pdf":"500p","phys_footprint_kb":49152,"rss_kb":86576,"threads":"23","ports":"494-","idle_cpu_pct":"41.0"}
+,
+  {"app":"Baseline","pdf":"500p","phys_footprint_kb":99328,"rss_kb":143952,"threads":"11","ports":"245-","idle_cpu_pct":"0.0"}
+,
+  {"app":"Extreme2","pdf":"500p","phys_footprint_kb":111616,"rss_kb":143024,"threads":"11","ports":"237","idle_cpu_pct":"0.3"}
+,
+  {"app":"Extreme3","pdf":"500p","phys_footprint_kb":80896,"rss_kb":136624,"threads":"10","ports":"243-","idle_cpu_pct":"0.0"}
+,
+  {"app":"Preview","pdf":"2500p","phys_footprint_kb":397312,"rss_kb":182320,"threads":"14","ports":"430-","idle_cpu_pct":"0.4"}
+,
+  {"app":"Baseline","pdf":"2500p","phys_footprint_kb":102400,"rss_kb":137584,"threads":"10","ports":"244-","idle_cpu_pct":"0.0"}
+,
+  {"app":"Extreme2","pdf":"2500p","phys_footprint_kb":133120,"rss_kb":143776,"threads":"10","ports":"281-","idle_cpu_pct":"0.0"}
+,
+  {"app":"Extreme3","pdf":"2500p","phys_footprint_kb":93184,"rss_kb":151488,"threads":"10","ports":"244-","idle_cpu_pct":"0.0"}
+], "adobe_acrobat_status": "not_installed"}

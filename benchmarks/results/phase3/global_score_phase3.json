@@ -1,0 +1,210 @@
+{
+  "weights": {
+    "daily_responsiveness": 0.25,
+    "memory": 0.25,
+    "search": 0.15,
+    "indexing": 0.1,
+    "graphics_ui": 0.1,
+    "startup": 0.1,
+    "cpu_efficiency": 0.05
+  },
+  "cap_ratio": 15.0,
+  "stages": {
+    "original": {
+      "primary_global_score_capped15x": 100.0,
+      "primary_global_score_uncapped": 100.0,
+      "secondary_realworld_no_microbench": 100.0,
+      "dimensions_capped15x": {
+        "daily_responsiveness": 100.0,
+        "memory": 100.0,
+        "search": 100.0,
+        "indexing": 100.0,
+        "graphics_ui": 100.0,
+        "startup": 100.0,
+        "cpu_efficiency": 100.0
+      },
+      "dimensions_uncapped": {
+        "daily_responsiveness": 100.0,
+        "memory": 100.0,
+        "search": 100.0,
+        "indexing": 100.0,
+        "graphics_ui": 100.0,
+        "startup": 100.0,
+        "cpu_efficiency": 100.0
+      },
+      "launch_speedup_x": 1.0,
+      "weight_renorm_denominator": 1.0
+    },
+    "swift_opt": {
+      "primary_global_score_capped15x": 260.87,
+      "primary_global_score_uncapped": 367.17,
+      "secondary_realworld_no_microbench": 176.78,
+      "dimensions_capped15x": {
+        "daily_responsiveness": 390.63,
+        "memory": 104.89,
+        "search": 733.46,
+        "indexing": 367.94,
+        "graphics_ui": 114.88,
+        "startup": null,
+        "cpu_efficiency": 384.51
+      },
+      "dimensions_uncapped": {
+        "daily_responsiveness": 890.11,
+        "memory": 104.89,
+        "search": 1328.87,
+        "indexing": 367.94,
+        "graphics_ui": 114.88,
+        "startup": null,
+        "cpu_efficiency": 494.44
+      },
+      "launch_speedup_x": null,
+      "weight_renorm_denominator": 0.9
+    },
+    "c_neon": {
+      "primary_global_score_capped15x": 257.61,
+      "primary_global_score_uncapped": 457.67,
+      "secondary_realworld_no_microbench": 179.92,
+      "dimensions_capped15x": {
+        "daily_responsiveness": 346.67,
+        "memory": 108.15,
+        "search": 591.1,
+        "indexing": 489.48,
+        "graphics_ui": 107.89,
+        "startup": null,
+        "cpu_efficiency": 585.16
+      },
+      "dimensions_uncapped": {
+        "daily_responsiveness": 1386.82,
+        "memory": 108.15,
+        "search": 1400.15,
+        "indexing": 489.48,
+        "graphics_ui": 107.89,
+        "startup": null,
+        "cpu_efficiency": 1335.81
+      },
+      "launch_speedup_x": null,
+      "weight_renorm_denominator": 0.9
+    },
+    "extreme1": {
+      "primary_global_score_capped15x": 272.9,
+      "primary_global_score_uncapped": 578.98,
+      "secondary_realworld_no_microbench": 174.64,
+      "dimensions_capped15x": {
+        "daily_responsiveness": 363.11,
+        "memory": 96.12,
+        "search": 1223.32,
+        "indexing": 499.82,
+        "graphics_ui": 118.38,
+        "startup": 152.83,
+        "cpu_efficiency": 676.99
+      },
+      "dimensions_uncapped": {
+        "daily_responsiveness": 1397.48,
+        "memory": 96.12,
+        "search": 14448.59,
+        "indexing": 499.82,
+        "graphics_ui": 118.38,
+        "startup": 152.83,
+        "cpu_efficiency": 1661.32
+      },
+      "launch_speedup_x": 1.528,
+      "weight_renorm_denominator": 1.0
+    },
+    "extreme2": {
+      "primary_global_score_capped15x": 391.99,
+      "primary_global_score_uncapped": 862.9,
+      "secondary_realworld_no_microbench": 305.49,
+      "dimensions_capped15x": {
+        "daily_responsiveness": 438.31,
+        "memory": 345.54,
+        "search": 1214.89,
+        "indexing": 497.55,
+        "graphics_ui": 109.38,
+        "startup": 143.86,
+        "cpu_efficiency": 837.72
+      },
+      "dimensions_uncapped": {
+        "daily_responsiveness": 1761.74,
+        "memory": 345.54,
+        "search": 17183.86,
+        "indexing": 497.55,
+        "graphics_ui": 109.38,
+        "startup": 143.86,
+        "cpu_efficiency": 2014.86
+      },
+      "launch_speedup_x": 1.439,
+      "weight_renorm_denominator": 1.0
+    },
+    "extreme3": {
+      "primary_global_score_capped15x": 415.11,
+      "primary_global_score_uncapped": 880.9,
+      "secondary_realworld_no_microbench": 340.75,
+      "dimensions_capped15x": {
+        "daily_responsiveness": 515.16,
+        "memory": 385.16,
+        "search": 1221.53,
+        "indexing": 449.81,
+        "graphics_ui": 118.05,
+        "startup": 134.98,
+        "cpu_efficiency": 801.65
+      },
+      "dimensions_uncapped": {
+        "daily_responsiveness": 2013.82,
+        "memory": 385.16,
+        "search": 14117.38,
+        "indexing": 449.81,
+        "graphics_ui": 118.05,
+        "startup": 134.98,
+        "cpu_efficiency": 1951.19
+      },
+      "launch_speedup_x": 1.35,
+      "weight_renorm_denominator": 1.0
+    }
+  },
+  "phase3_daily_efficiency_vs_extreme2_100": {
+    "extreme2": 100.0,
+    "extreme3": 196.44,
+    "components": [
+      {
+        "name": "student_profile_B",
+        "weight": 0.15,
+        "ratio": 2.387
+      },
+      {
+        "name": "workspace_ram_C",
+        "weight": 0.15,
+        "ratio": 1.116
+      },
+      {
+        "name": "tab_switch_p95",
+        "weight": 0.15,
+        "ratio": 1.768
+      },
+      {
+        "name": "resize_p99",
+        "weight": 0.1,
+        "ratio": 1.482
+      },
+      {
+        "name": "endurance_mach_ports",
+        "weight": 0.15,
+        "ratio": 3.762
+      },
+      {
+        "name": "endurance_drift_mb",
+        "weight": 0.1,
+        "ratio": 1.302
+      },
+      {
+        "name": "post_stress_idle_cpu",
+        "weight": 0.1,
+        "ratio": 5.574
+      },
+      {
+        "name": "ocr_paired",
+        "weight": 0.1,
+        "ratio": 1.067
+      }
+    ]
+  }
+}

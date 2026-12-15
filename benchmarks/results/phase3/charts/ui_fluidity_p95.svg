@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="420" viewBox="0 0 860 420" style="background:#0f172a;font-family:-apple-system,BlinkMacSystemFont,sans-serif">
+<text x="430" y="32" fill="#f8fafc" font-size="18" font-weight="700" text-anchor="middle">UI Fluidity p95 Latency (ms) — Extreme II vs Extreme III (Lower is Better)</text>
+<rect x="75" y="48" width="14" height="14" rx="3" fill="#f59e0b"/>
+<text x="95" y="60" fill="#cbd5e1" font-size="12">Extreme II p95</text>
+<rect x="235" y="48" width="14" height="14" rx="3" fill="#34d399"/>
+<text x="255" y="60" fill="#cbd5e1" font-size="12">Extreme III p95</text>
+<line x1="75" y1="340.0" x2="820" y2="340.0" stroke="#1e293b" stroke-width="1"/>
+<text x="67" y="344.0" fill="#94a3b8" font-size="11" text-anchor="end">0ms</text>
+<line x1="75" y1="273.8" x2="820" y2="273.8" stroke="#1e293b" stroke-width="1"/>
+<text x="67" y="277.8" fill="#94a3b8" font-size="11" text-anchor="end">5ms</text>
+<line x1="75" y1="207.5" x2="820" y2="207.5" stroke="#1e293b" stroke-width="1"/>
+<text x="67" y="211.5" fill="#94a3b8" font-size="11" text-anchor="end">10ms</text>
+<line x1="75" y1="141.2" x2="820" y2="141.2" stroke="#1e293b" stroke-width="1"/>
+<text x="67" y="145.2" fill="#94a3b8" font-size="11" text-anchor="end">15ms</text>
+<line x1="75" y1="75.0" x2="820" y2="75.0" stroke="#1e293b" stroke-width="1"/>
+<text x="67" y="79.0" fill="#94a3b8" font-size="11" text-anchor="end">21ms</text>
+<rect x="105.5" y="157.5" width="40.0" height="182.5" rx="4" fill="#f59e0b"/>
+<text x="125.5" y="152.5" fill="#e2e8f0" font-size="10" text-anchor="middle">14.2</text>
+<rect x="149.5" y="236.8" width="40.0" height="103.2" rx="4" fill="#34d399"/>
+<text x="169.5" y="231.8" fill="#e2e8f0" font-size="10" text-anchor="middle">8.1</text>
+<text x="149.5" y="384" fill="#cbd5e1" font-size="12" text-anchor="middle">Tab Switch</text>
+<rect x="254.5" y="148.5" width="40.0" height="191.5" rx="4" fill="#f59e0b"/>
+<text x="274.5" y="143.5" fill="#e2e8f0" font-size="10" text-anchor="middle">14.9</text>
+<rect x="298.5" y="144.1" width="40.0" height="195.9" rx="4" fill="#34d399"/>
+<text x="318.5" y="139.1" fill="#e2e8f0" font-size="10" text-anchor="middle">15.3</text>
+<text x="298.5" y="384" fill="#cbd5e1" font-size="12" text-anchor="middle">Page Nav</text>
+<rect x="403.5" y="109.6" width="40.0" height="230.4" rx="4" fill="#f59e0b"/>
+<text x="423.5" y="104.6" fill="#e2e8f0" font-size="10" text-anchor="middle">18.0</text>
+<rect x="447.5" y="142.9" width="40.0" height="197.1" rx="4" fill="#34d399"/>
+<text x="467.5" y="137.9" fill="#e2e8f0" font-size="10" text-anchor="middle">15.4</text>
+<text x="447.5" y="384" fill="#cbd5e1" font-size="12" text-anchor="middle">Window Resize</text>
+<rect x="552.5" y="280.9" width="40.0" height="59.1" rx="4" fill="#f59e0b"/>
+<text x="572.5" y="275.9" fill="#e2e8f0" font-size="10" text-anchor="middle">4.6</text>
+<rect x="596.5" y="289.5" width="40.0" height="50.5" rx="4" fill="#34d399"/>
+<text x="616.5" y="284.5" fill="#e2e8f0" font-size="10" text-anchor="middle">3.9</text>
+<text x="596.5" y="384" fill="#cbd5e1" font-size="12" text-anchor="middle">Zoom</text>
+<rect x="701.5" y="240.6" width="40.0" height="99.4" rx="4" fill="#f59e0b"/>
+<text x="721.5" y="235.6" fill="#e2e8f0" font-size="10" text-anchor="middle">7.8</text>
+<rect x="745.5" y="261.8" width="40.0" height="78.2" rx="4" fill="#34d399"/>
+<text x="765.5" y="256.8" fill="#e2e8f0" font-size="10" text-anchor="middle">6.1</text>
+<text x="745.5" y="384" fill="#cbd5e1" font-size="12" text-anchor="middle">Palette 10k</text>
+</svg>

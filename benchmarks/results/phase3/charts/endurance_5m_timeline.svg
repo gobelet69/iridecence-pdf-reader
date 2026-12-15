@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="400" viewBox="0 0 860 400" style="background:#0f172a;font-family:-apple-system,BlinkMacSystemFont,sans-serif">
+<text x="430" y="32" fill="#f8fafc" font-size="18" font-weight="700" text-anchor="middle">5-Minute Timed Soaks — Physical Footprint (MB over 300s)</text>
+<rect x="75" y="48" width="14" height="14" rx="3" fill="#38bdf8"/>
+<text x="95" y="60" fill="#cbd5e1" font-size="12">Idle Soak 5m</text>
+<rect x="255" y="48" width="14" height="14" rx="3" fill="#34d399"/>
+<text x="275" y="60" fill="#cbd5e1" font-size="12">Student Realistic 5m</text>
+<line x1="75" y1="335.0" x2="820" y2="335.0" stroke="#1e293b" stroke-width="1"/>
+<text x="67" y="339.0" fill="#94a3b8" font-size="11" text-anchor="end">0 MB</text>
+<line x1="75" y1="270.0" x2="820" y2="270.0" stroke="#1e293b" stroke-width="1"/>
+<text x="67" y="274.0" fill="#94a3b8" font-size="11" text-anchor="end">473 MB</text>
+<line x1="75" y1="205.0" x2="820" y2="205.0" stroke="#1e293b" stroke-width="1"/>
+<text x="67" y="209.0" fill="#94a3b8" font-size="11" text-anchor="end">946 MB</text>
+<line x1="75" y1="140.0" x2="820" y2="140.0" stroke="#1e293b" stroke-width="1"/>
+<text x="67" y="144.0" fill="#94a3b8" font-size="11" text-anchor="end">1419 MB</text>
+<line x1="75" y1="75.0" x2="820" y2="75.0" stroke="#1e293b" stroke-width="1"/>
+<text x="67" y="79.0" fill="#94a3b8" font-size="11" text-anchor="end">1892 MB</text>
+<polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="75.0,321.6 114.2,322.5 151.5,322.0 188.9,322.7 228.1,323.7 265.5,323.7 302.9,323.7 340.2,323.7 377.6,323.7 415.0,323.7 452.3,323.7 489.8,323.7 527.2,323.7 564.5,323.7 601.9,323.7 639.3,323.7 676.7,323.7 714.1,323.7 751.5,323.7 788.9,323.7 820.0,323.7"/>
+<polyline fill="none" stroke="#34d399" stroke-width="2.5" points="75.0,326.0 112.3,313.2 149.7,301.9 187.0,286.1 224.3,271.3 261.6,261.0 299.3,251.7 336.6,241.4 373.9,230.8 411.2,220.8 448.7,209.8 486.0,199.1 523.4,187.0 560.7,176.7 598.0,166.5 635.3,156.2 672.7,145.9 709.9,135.7 747.2,125.3 784.5,115.1 820.0,108.9"/>
+<text x="75.0" y="370" fill="#94a3b8" font-size="11" text-anchor="middle">0s</text>
+<text x="224.0" y="370" fill="#94a3b8" font-size="11" text-anchor="middle">60s</text>
+<text x="373.0" y="370" fill="#94a3b8" font-size="11" text-anchor="middle">120s</text>
+<text x="522.0" y="370" fill="#94a3b8" font-size="11" text-anchor="middle">180s</text>
+<text x="671.0" y="370" fill="#94a3b8" font-size="11" text-anchor="middle">240s</text>
+<text x="820.0" y="370" fill="#94a3b8" font-size="11" text-anchor="middle">300s</text>
+</svg>

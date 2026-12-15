@@ -1,0 +1,3 @@
+elapsed_s,ops,phys_mb,peak_mb,res_mb,compressed_mb,threads,fds,ports,cpu_s,interval_cpu_pct,thermal_state
+0.00,0,25.36,25.89,70.39,0.00,9,7,176,0.382,0.000,0
+15.10,87,2277.24,2289.35,223.89,599.09,161,10,1838,17.324,112.203,0

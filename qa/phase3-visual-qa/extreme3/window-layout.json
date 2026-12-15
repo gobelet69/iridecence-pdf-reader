@@ -1,0 +1,61 @@
+{
+  "checks" : [
+    {
+      "onscreen" : true,
+      "readerWidth" : 335.5,
+      "refitted" : true,
+      "sameFrame" : true,
+      "samePage" : true,
+      "state" : "layout-800-light",
+      "zoom" : 0.5083333333333333
+    },
+    {
+      "onscreen" : true,
+      "readerWidth" : 543,
+      "refitted" : true,
+      "sameFrame" : true,
+      "samePage" : true,
+      "state" : "layout-1024-light",
+      "zoom" : 0.82272727272727275
+    },
+    {
+      "onscreen" : true,
+      "readerWidth" : 719,
+      "refitted" : true,
+      "sameFrame" : true,
+      "samePage" : true,
+      "state" : "layout-1200-light",
+      "zoom" : 1.0893939393939394
+    },
+    {
+      "onscreen" : true,
+      "readerWidth" : 335.5,
+      "refitted" : true,
+      "sameFrame" : true,
+      "samePage" : true,
+      "state" : "layout-800-dark",
+      "zoom" : 0.5083333333333333
+    },
+    {
+      "onscreen" : true,
+      "readerWidth" : 543,
+      "refitted" : true,
+      "sameFrame" : true,
+      "samePage" : true,
+      "state" : "layout-1024-dark",
+      "zoom" : 0.82272727272727275
+    },
+    {
+      "onscreen" : true,
+      "readerWidth" : 719,
+      "refitted" : true,
+      "sameFrame" : true,
+      "samePage" : true,
+      "state" : "layout-1200-dark",
+      "zoom" : 1.0893939393939394
+    }
+  ],
+  "failures" : [
+
+  ]
+}

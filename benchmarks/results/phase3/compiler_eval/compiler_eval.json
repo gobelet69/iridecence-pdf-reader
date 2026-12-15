@@ -1,0 +1,37 @@
+{
+  "lto_comparison": [
+    {
+      "lto": "NO",
+      "build_s": 25.42,
+      "bin_bytes": 2261760,
+      "has_dsym": true,
+      "minos": "26.0",
+      "post_m1_insns": 0
+    },
+    {
+      "lto": "YES_THIN",
+      "build_s": 24.11,
+      "bin_bytes": 2261664,
+      "has_dsym": true,
+      "minos": "26.0",
+      "post_m1_insns": 0
+    },
+    {
+      "lto": "YES",
+      "build_s": 24.03,
+      "bin_bytes": 2260768,
+      "has_dsym": true,
+      "minos": "26.0",
+      "post_m1_insns": 0
+    }
+  ],
+  "pgo_native_core": {
+    "cases": 58,
+    "nopgo_bin_bytes": 55560,
+    "pgo_bin_bytes": 57256,
+    "pgo_vs_nopgo_median_pct": 0.17,
+    "pgo_vs_nopgo_min_pct": -11.45,
+    "pgo_vs_nopgo_max_pct": 60.23,
+    "swift_pgo_flag_probe": "generate_only_or_separate"
+  }
+}

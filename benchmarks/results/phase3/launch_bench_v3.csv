@@ -1,0 +1,7 @@
+name,min_ms,median_ms,mean_ms,p95_ms,max_ms
+baseline_first_window_fresh_home,398.440,433.363,562.929,464.522,1086.578
+extreme_first_window_fresh_home,315.102,333.176,335.057,338.742,371.436
+baseline_first_window_warm_home,417.110,442.968,433.896,443.295,445.711
+extreme_first_window_warm_home,296.250,316.250,311.690,318.848,327.733
+extreme_finish_launching_fresh,269.844,271.431,273.773,274.045,282.823
+extreme_finish_launching_warm,266.189,278.276,288.807,280.179,344.271

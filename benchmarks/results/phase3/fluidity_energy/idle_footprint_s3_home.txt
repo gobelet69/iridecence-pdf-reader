@@ -1,0 +1,47 @@
+======================================================================
+Iridescence_S3 [27892]: 64-bit    Footprint: 27 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+  18 MB        0 B          0 B         13    Malloc Small
+1951 KB        0 B          0 B        934    __DATA_DIRTY
+1694 KB        0 B          0 B       1052    __DATA
+ 928 KB        0 B          0 B         12    Malloc Metadata
+ 752 KB        0 B          0 B         28    CoreAnimation
+ 641 KB        0 B          0 B          1    page table
+ 560 KB        0 B          0 B         24    Untagged
+ 543 KB        0 B          0 B        694    __AUTH
+ 469 KB        0 B          0 B       2832    unused dyld shared cache area
+ 304 KB        0 B          0 B          1    Malloc Tiny
+ 272 KB        0 B          0 B          2    CoreUI Image Data
+ 272 KB        0 B          0 B          8    CG Image
+ 160 KB        0 B          0 B          6    Stack
+ 128 KB        0 B          0 B          1    Accelerate Framework
+ 112 KB        0 B          0 B          4    __TPRO_CONST
+  64 KB      32 KB          0 B       1052    __DATA_CONST
+  64 KB        0 B          0 B          2    IOAccelerator
+  63 KB        0 B          0 B          1    __OBJC_RW
+  48 KB        0 B          0 B          3    IOKit
+  32 KB        0 B          0 B          1    Activity Tracing
+  32 KB        0 B          0 B          2    CoreGraphics
+  16 KB        0 B          0 B          1    Deferred Reclaim
+  16 KB        0 B          0 B          1    Malloc Nano
+  16 KB        0 B          0 B          1    OS Alloc Once
+  16 KB        0 B          0 B          1    IOAccelerator (graphics)
+  16 KB        0 B          0 B          1    Foundation
+  16 KB        0 B          0 B          1    ColorSync
+    0 B      16 MB          0 B         33    mapped file
+    0 B     816 KB          0 B       1138    __TEXT
+    0 B      80 KB          0 B          3    __LINKEDIT
+    0 B        0 B          0 B          1    __OBJC_RO
+    0 B        0 B          0 B          1    __FONT_DATA
+    0 B        0 B          0 B          1    __CTF
+    0 B        0 B          0 B       1045    __AUTH_CONST
+    ---        ---          ---        ---    ---
+  27 MB      17 MB          0 B       8903    TOTAL
+
+Auxiliary data:
+    phys_footprint: 27 MB
+    phys_footprint_peak: 29 MB
+

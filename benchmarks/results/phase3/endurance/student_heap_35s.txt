@@ -1,0 +1,60 @@
+Process:         endurance [38770]
+Path:            /private/tmp/*/endurance
+Load Address:    0x104dcc000
+Identifier:      endurance
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  bash [38552]
+Target Type:     live task
+
+Date/Time:       2026-12-15 4:53:39.059 PM +0100
+Launch Time:     2026-12-15 4:53:00.069 PM +0100
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/heap
+
+Physical footprint:         1.4G
+Physical footprint (peak):  1.4G
+Idle exit:                  untracked
+----
+
+Process 38770: 6 zones
+
+All zones: 570581 nodes malloced - Sizes: 1984KB[42] 256KB[1] 192KB[1] 144KB[1] 80KB[2] 64KB[4] 48KB[19] 32KB[2] 28KB[1] 24KB[13] 20KB[7] 16KB[118] 14KB[7] 12KB[7] 10KB[134] 8KB[175] 7KB[10] 6KB[41] 5KB[352] 4KB[585] 3.5KB[94] 3KB[198] 2.5KB[227] 2KB[4696] 1.75KB[217] 1.5KB[201] 1.25KB[228] 1KB[454] 896[1212] 768[978] 640[1381] 512[1054] 448[2083] 384[3638] 336[1] 320[7070] 276[1] 272[17] 256[1829] 240[5] 232[1] 224[5760] 216[1] 212[1] 200[1] 192[4272] 184[2] 172[4] 171[1] 167[1] 160[22751] 159[1] 158[1] 156[4] 152[15] 151[1] 148[6] 144[8] 140[1] 136[7] 128[15170] 121[1] 120[9] 119[1] 116[7] 112[15832] 110[6] 108[5] 104[47] 103[1] 101[2] 100[4] 96[10682] 94[1] 92[24] 91[3] 88[54] 87[1] 85[3] 84[111] 80[21782] 79[9] 78[1] 76[55] 75[4] 73[4] 72[85] 71[1] 70[4] 68[121] 66[1] 65[9] 64[57181] 63[1] 60[46] 59[1] 58[5] 57[6] 56[95] 55[14] 54[1] 52[74] 51[21] 50[1] 49[17] 48[147906] 47[3] 46[1] 44[13] 42[4] 41[3] 40[192] 39[11] 38[1] 37[2] 36[115] 35[2] 34[7] 33[42] 32[152242] 31[68] 30[7] 29[9] 28[590] 27[5] 26[4] 25[4] 24[247] 23[8] 22[8] 21[2] 20[69] 19[3] 18[10] 17[29] 16[86338] 15[8] 13[33] 12[211] 11[4] 10[8] 9[24] 8[531] 4[301] 1[68] 
+
+Found:  1660 ObjC classes  840 Swift classes  365 C++ classes  263 CFTypes
+Type names for non-objects could be derived from allocation backtraces if the process used MallocStackLogging
+
+-----------------------------------------------------------------------
+All zones: 570581 nodes (147593023 bytes)
+
+   COUNT      BYTES       AVG   CLASS_NAME                                        TYPE    BINARY
+   =====      =====       ===   ==========                                        ====    ======
+  316796  109783724     346.5   non-object                                                
+    4205    8611840    2048.0   std::__shared_ptr_emplace<CG::PDFPageCore>        C++     CoreGraphics
+   13280    2124800     160.0   CGPDFDictionary                                   CFType  CoreGraphics
+     444    1818624    4096.0   @autoreleasepool content                          C       libobjc.A.dylib
+     550    1611072    2929.2   CFData                                            ObjC    CoreFoundation
+    1877    1012064     539.2   Class.methodCache._buckets (bucket_t)             C       libobjc.A.dylib
+    4205     941920     224.0   CGPDFPage                                         CFType  CoreGraphics
+      56     725824   12961.1   Swift Metadata                                    C       libswiftCore.dylib
+    2764     717952     259.8   NSMutableDictionary (Storage)                     C       CoreFoundation
+    4342     694720     160.0   CGPDFArray                                        CFType  CoreGraphics
+      14     688128   49152.0   MTLResourceList                                   ObjC    Metal
+   12305     687888      55.9   CFString                                          ObjC    CoreFoundation
+     201     631680    3142.7   __DataStorage._bytes (malloc)                             Foundation
+    4930     552160     112.0   CUIRenditionKey                                   ObjC    CoreUI
+    4701     526512     112.0   SVGAttribute                                      C++     CoreSVG
+      37     494208   13357.0   CFData (Bytes Storage)                            C       CoreFoundation
+      82     340256    4149.5   NSConcreteData (Bytes Storage)                    C       Foundation
+     747     334656     448.0   _NSViewLayoutAux                                  ObjC    AppKit
+    6864     329472      48.0   NSMutableArray                                    ObjC    CoreFoundation
+    1437     275904     192.0   (anonymous namespace)::IROperationImpl            C++     MIL
+     823     225104     273.5   CFDictionary (Value Storage)                      C       CoreFoundation
+    3140     200960      64.0   SVGPathCommand                                    C++     CoreSVG
+     129     198144    1536.0   CGPDFResources                                    CFType  CoreGraphics
+    4381     196832      44.9   NSMutableArray (Storage)                          C       CoreFoundation
+       8     196608   24576.0   __NSFontExtraData._glyphAdvancementCache (double[])  C       UIFoundation
+    1753     194752     111.1   NSDictionary                                      ObjC    CoreFoundation
+    6071     194272      32.0   NSNumber                                          ObjC    CoreFoundation

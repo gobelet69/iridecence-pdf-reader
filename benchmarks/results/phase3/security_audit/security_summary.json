@@ -1,0 +1,30 @@
+{
+  "clang_strict_warnings_pass": true,
+  "clang_analyzer_defects": 0,
+  "libfuzzer_supported_on_host_clang": false,
+  "cov_fuzz_line": "COV_GUIDED_FUZZ_50000_ITERS: PASS unique_edges=355 corpus=38",
+  "native_asan_lines": [
+    "GUARD_PAGE_ASM_SIMD: PASS",
+    "FUZZ_IRIDX1_50000_ITERS: PASS",
+    "GUARD_PAGE_ASM_SIMD: PASS",
+    "FUZZ_IRIDX1_50000_ITERS: PASS",
+    "Guard-page boundary & differential equivalence tests PASSED (8198 cases).",
+    "is_ascii_c_neon              len=     64 align= 0 nlen= 0 median=     7.70 ns  p95=     7.79 ns  8.31 GB/s",
+    "is_ascii_arm64_asm           len=     64 align= 0 nlen= 0 median=     2.51 ns  p95=     2.72 ns  25.54 GB/s",
+    "is_ascii_scalar_c            len=     64 align= 0 nlen= 0 median=    71.89 ns  p95=    80.44 ns  0.89 GB/s",
+    "is_ascii_c_neon              len=    512 align= 0 nlen= 0 median=    28.09 ns  p95=    29.17 ns  18.22 GB/s",
+    "is_ascii_arm64_asm           len=    512 align= 0 nlen= 0 median=     5.49 ns  p95=     5.69 ns  93.20 GB/s",
+    "is_ascii_scalar_c            len=    512 align= 0 nlen= 0 median=   466.75 ns  p95=   487.93 ns  1.10 GB/s",
+    "is_ascii_c_neon              len=   4096 align= 0 nlen= 0 median=   184.66 ns  p95=   188.30 ns  22.18 GB/s",
+    "is_ascii_arm64_asm           len=   4096 align= 0 nlen= 0 median=    33.75 ns  p95=    33.83 ns  121.37 GB/s",
+    "is_ascii_scalar_c            len=   4096 align= 0 nlen= 0 median=  3683.39 ns  p95=  3805.10 ns  1.11 GB/s"
+  ],
+  "unicode_audit_tail": [
+    "bits= 256 | ram=125.0 KB | build=1.819 ms | 7_miss_scan=0.053 ms | FPR=0.043% (12/28000) | true_hit_pass=4000/4000",
+    "bits= 512 | ram=250.0 KB | build=1.831 ms | 7_miss_scan=0.068 ms | FPR=0.000% (0/28000) | true_hit_pass=4000/4000",
+    "bits=1024 | ram=500.0 KB | build=1.747 ms | 7_miss_scan=0.074 ms | FPR=0.000% (0/28000) | true_hit_pass=4000/4000"
+  ],
+  "cache_integrity_tail": [
+    "CACHE_INTEGRITY_ALL_TESTS: PASS (same-size mtime, trunc/corrupt recover, rename, stream abort, SIGTERM helper)"
+  ]
+}

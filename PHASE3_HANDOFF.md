@@ -27,36 +27,32 @@ Build **Iridescence PDF Reader Extreme III**, an adaptive Apple Silicon (M1–M5
   - [x] `OCRService` reusable grayscale `CVPixelBuffer` (`OneComponent8`) with COW fallback.
   - [x] `WorkspaceIndex` event-driven helper IPC (`DispatchSemaphore` + `terminationHandler`, zero polling) + `batchPauseMs` thermal throttling in `IridescenceIndexer`.
   - [x] `63/63` Swift tests pass (`58` existing + `5` `Phase3AdaptiveTests`), `xcodebuild` Release passes.
-- **Stages 4–6 (Compiler/LTO/PGO, Security/Fuzzing, Fluidity/Energy/Endurance, Competitor/Visual QA, Extreme III Bundle & Reports)**: `PENDING PLAN REVIEW`
+- **Stages 4–5 (Compiler, Security, Fluidity, Energy, Endurance, Packaging, Competitor, Score, Charts, Visual QA)**: `DONE`
+  - [x] Built `artifacts/extreme-v3/Iridescence PDF Reader Extreme III.app` (`com.iridecence.pdfreader.extreme3`, `iridescence-reader-extreme3`, `minos 26.0`, thin `arm64`, `0` post-M1 insns, `Iridescence.dSYM`, valid codesign).
+  - [x] `swift test` (`63/63`), `./scripts/verify.sh` (all gates pass), ASan (`16/16`), TSan (`11/11`), `100,000` native ASan+UBSan fuzz + `50,000` coverage-guided (`355` edges) + `8,198` guard pages + `432` Unicode checks (`0` FN/FP).
+  - [x] Normalized 4-way Visual QA (`31/31` `dim_match: True`, `22/31` screens `0.000%` diff vs Extreme II).
+- **Stage 6 (18 Remaining Reports & Final Gate Commit)**: `IN PROGRESS`
 
-## 4. Latest Validated Results (Stage 3 vs Stage 1 Baseline `e0d3109`)
-- **Tests**: `63/63` Swift tests pass; `xcodebuild -configuration Release ARCHS=arm64` exits 0.
-- **Profiles A–E (median of 3 runs)**:
-  - Profile A: `43.95ms` → **`24.30ms`** (`-44.7%`)
-  - Profile B (Student Multi-Tab): `1048.57ms` → **`306.16ms`** (`3.42x` faster)
-  - Profile C cold / warm / 3-search: `7980.54ms` → **`6796.73ms`** (`-14.8%`); `57.29ms` → **`40.88ms`** (`-28.6%`); `1.97ms` → **`0.70ms`** (`2.8x` faster)
-  - Profile C RAM post-cold / peak: `148.08 / 167.27 MB` → **`136.24 / 160.22 MB`**
-  - Profile D (Sustained Reuse) / HomePhys: `537.53ms` → **`416.60ms`** (`-22.5%`); `167.03 MB` → **`156.33 MB`**
-  - Profile E: `48.46ms` → **`42.14ms`** (`-13.0%`)
-- **Endurance 5-Epoch**:
-  - `E1→E5` drift: `+426.73 MB` → **`+327.75 MB`** (`-23.2%`), peak `714.83 MB` → **`586.70 MB`** (`-17.9%`), CPU `22.47s` → **`15.12s`** (`-32.7%`)
-  - Mach ports delta: `+1,076` → **`+286`** (`-73.4%`!)
-  - `open_switch_close` bisect: `+114.97 MB / +686 ports` → **`+26.63 MB / +81 ports`** (`-76.8%` RAM, `-88.2%` ports)
-  - Post-E5 Idle CPU: `2.904%` → **`0.521%`** (`-82.1%`)
-- **Paired OCR (`text_100p.pdf` p0, 3x7 rounds)**: Extreme II median `64.15ms` → Stage 3 median **`59.12ms`** (`-7.8%`, `143` chars exact match).
+## 4. Latest Validated Results (Stage 3–5 vs Baseline / Extreme II)
+- **Global Score**: Original `100` → Extreme I `272.9` → Extreme II `391.99` → **Extreme III `415.11`** (capped 15x; uncapped `880.9`). Real-world (no microbench): `100` → `174.64` → `305.49` → **`340.75`**. Phase III Daily Efficiency Score: **`196.44`** (vs Extreme II `100.0`).
+- **UI Fluidity (Extreme II → Stage 3)**: Tab switch p50 `9.36 → 3.43ms` (`-63.4%`), p95 `14.23 → 8.05ms`, ProMotion hitches `60/60 → 3/60` (`-95%`); Resize p99 `32.01 → 21.60ms`; Nav p99 `18.07 → 15.71ms` (`0` 60Hz hitches); Zoom p95 `4.61 → 3.94ms`; Palette 10k p95 `7.75 → 6.10ms`; Open 2500p `253.29 → 239.83ms`.
+- **Profiles A–E / Paired A/B / Launch**: Student Profile B `1048.57 → 306.16ms` (`3.42x`); Workspace C `148.08 / 167.27 MB → 136.24 / 160.22 MB`; paired OCR `64.43ms (E2) → 60.41ms (E3)`; Launch fresh/warm `433.36 / 442.97ms (Base) → 333.18 / 316.25ms (E3)`.
+- **Energy & Thermal**: Home idle `0.0%` CPU, `27 MB`, `16 csw/30s`; Reader `idle_soak_5m` plateau `90.63 → 82.50 MB`, steady-state (`76..300s`) CPU `0.031%` median (`0.026–0.041%`); `heavy_300` x3 adaptive 4w `-39%` helper RAM (`60.6–65.3 MB` vs `98.6–108.9 MB`) with `+1.3%` drift.
+- **Competitor Snapshot (`100p / 500p / 2500p`)**: Extreme III `76,800 / 80,896 / 93,184 KB` (`0.0%` CPU) vs Extreme II `109,568 / 111,616 / 133,120 KB`, Baseline `97,280 / 99,328 / 102,400 KB`, Apple Preview `247,808 / 49,152 / 397,312 KB`.
 
-## 5. Rejected Experiments (Stage 2 Evaluations)
-- **Metal full-page texture blit (Arch C)**: Slower (`1.56ms` vs `0.70ms` CoreGraphics) and higher memory/Mach ports (`+26.1 MB`, `+24 ports`) for static PDF tiles.
-- **Full-canvas CoreGraphics replacement of PDFView (Arch B)**: Unacceptable functional gaps (no native text selection, annotations, AcroForms, links, accessibility); adopt Arch B **only** for offscreen thumbnails/OCR.
-- **8-worker indexing on 8 GB M2**: Nearly doubles helper RAM (`112 MB` vs `62 MB`) for minimal wall-time gain (`4.23s` vs `5.04s`).
+## 5. Rejected Experiments
+- **Metal full-page texture blit (Arch C)**: Slower (`1.56ms` vs `0.70ms` CG) and heavier (`+26.1 MB`, `+24 ports`).
+- **Full CoreGraphics main canvas (Arch B)**: Lacks PDFKit text selection/annotations/forms/accessibility; kept strictly offscreen for thumbnails/OCR.
+- **8-worker indexing default on 8 GB**: ~2x helper RAM (`112 MB` vs `62 MB`) for minimal gain (`4.23s` vs `5.04s`).
+- **NativeCore PGO**: `+0.17%` median delta with `-11.45%` to `+60.23%` regression tail.
 
-## 6. Open Problems
-1. `TabBarView` + `AppDelegate` tab switching (`open_switch_close`) generates `+723` Mach ports & `6,139` `NSSymbolImageRep` allocations; `PDFView` continuous navigation+zoom retains `200–286 MB` of `IOSurface` tiles.
-2. `PDFPageAnalyzerV2` triggers delayed ANE/Vision CPU spikes (`14.5–28.1%`) on idle PDFView pages (`idle_cpu=2.904%` in StressEndurance).
-3. `WorkspaceIndex.swift:1010` polls helper subprocess with `usleep(10_000)`.
+## 6. Open Limitations & PDFKit/macOS Behavior
+1. Continuous PDFKit scroll/zoom (`reading_5m`: `1255 MB`, `student_realistic_5m`: `1645 MB`, unpaced `student_5m`/`stress_2m`: tripped `2048 MB` guard) is dominated by macOS 27 `PDFView` `IOSurface (NONVOL)` page-tile retention (`1.2 GB` in `306` regions vs `7.8 MB` resident app heap).
+2. `PDFPageAnalyzerV2` runs an internal Vision/ANE pass (`20–30s` after page display) before Reader idle plateaus to `0.031%`.
+3. Multi-hour `15m–8h` runs are supported by `phase3_endurance_harness.swift` CLI flags (`--scenario`, `--duration`) but not run in-session due to wall-clock constraints; `powermetrics` unavailable without root; macOS 26.0 verified statically (`minos 26.0`, runtime tested on macOS 27.0 / M2 8 GB only).
 
 ## 7. Next Exact Action
-Hand back to Planning Model for Cycle 3 plan covering `HardwareCapabilities`, `AdaptiveResourcePolicy`, `TabBarView`/navigation/Mach-port fixes, OCR `CVPixelBuffer` grayscale upgrade, event-driven helper IPC, adaptive indexing thresholds, compiler/LTO/PGO & C/NEON/ASM evaluation, security/fuzzing/sanitizers, endurance (5m–8h), competitor benchmarks, Visual QA, Extreme III bundle, and reports.
+Author all 18 remaining Phase III markdown reports, complete Final Gate verification, and commit documentation.
 
 ## 8. Resume Commands
 ```bash

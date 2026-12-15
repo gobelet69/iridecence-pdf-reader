@@ -1,0 +1,333 @@
+{
+  "helper_v2": "/Users/theodeville/Projets/Iridescence-Extreme/artifacts/extreme-v2/Iridescence PDF Reader Extreme II.app/Contents/Helpers/IridescenceIndexer",
+  "helper_v3": "/Users/theodeville/Projets/Iridescence-Extreme/artifacts/extreme-v3/Iridescence PDF Reader Extreme III.app/Contents/Helpers/IridescenceIndexer",
+  "metrics": {
+    "ocr": {
+      "thermal_states": [
+        "nominal"
+      ],
+      "stages": {
+        "baseline": {
+          "samples_ms": [
+            62.479,
+            63.672,
+            63.824,
+            62.914,
+            70.085
+          ],
+          "min_ms": 62.479,
+          "median_ms": 63.672,
+          "mean_ms": 64.595,
+          "p95_ms": 70.085,
+          "max_ms": 70.085,
+          "median_post_phys_mb": 64.77
+        },
+        "extreme1": {
+          "samples_ms": [
+            70.242,
+            64.546,
+            62.738,
+            63.488,
+            67.546
+          ],
+          "min_ms": 62.738,
+          "median_ms": 64.546,
+          "mean_ms": 65.712,
+          "p95_ms": 70.242,
+          "max_ms": 70.242,
+          "median_post_phys_mb": 47.14
+        },
+        "extreme2": {
+          "samples_ms": [
+            68.379,
+            67.957,
+            62.606,
+            63.976,
+            64.431
+          ],
+          "min_ms": 62.606,
+          "median_ms": 64.431,
+          "mean_ms": 65.47,
+          "p95_ms": 68.379,
+          "max_ms": 68.379,
+          "median_post_phys_mb": 47.08
+        },
+        "extreme3": {
+          "samples_ms": [
+            96.918,
+            69.041,
+            59.904,
+            60.408,
+            58.112
+          ],
+          "min_ms": 58.112,
+          "median_ms": 60.408,
+          "mean_ms": 68.877,
+          "p95_ms": 96.918,
+          "max_ms": 96.918,
+          "median_post_phys_mb": 45.31
+        }
+      }
+    },
+    "thumb": {
+      "thermal_states": [
+        "nominal"
+      ],
+      "stages": {
+        "baseline": {
+          "samples_ms": [
+            30.169,
+            25.048,
+            24.298,
+            24.752,
+            27.083
+          ],
+          "min_ms": 24.298,
+          "median_ms": 25.048,
+          "mean_ms": 26.27,
+          "p95_ms": 30.169,
+          "max_ms": 30.169,
+          "median_post_phys_mb": 17.67
+        },
+        "extreme1": {
+          "samples_ms": [
+            12.121,
+            11.76,
+            11.548,
+            11.587,
+            11.699
+          ],
+          "min_ms": 11.548,
+          "median_ms": 11.699,
+          "mean_ms": 11.743,
+          "p95_ms": 12.121,
+          "max_ms": 12.121,
+          "median_post_phys_mb": 18.17
+        },
+        "extreme2": {
+          "samples_ms": [
+            11.82,
+            12.362,
+            11.615,
+            11.54,
+            11.589
+          ],
+          "min_ms": 11.54,
+          "median_ms": 11.615,
+          "mean_ms": 11.785,
+          "p95_ms": 12.362,
+          "max_ms": 12.362,
+          "median_post_phys_mb": 18.27
+        },
+        "extreme3": {
+          "samples_ms": [
+            12.714,
+            12.392,
+            12.176,
+            12.275,
+            12.141
+          ],
+          "min_ms": 12.141,
+          "median_ms": 12.275,
+          "mean_ms": 12.34,
+          "p95_ms": 12.714,
+          "max_ms": 12.714,
+          "median_post_phys_mb": 14.8
+        }
+      }
+    },
+    "cold100": {
+      "thermal_states": [
+        "nominal"
+      ],
+      "stages": {
+        "baseline": {
+          "samples_ms": [
+            93.066,
+            72.737,
+            77.214,
+            73.734,
+            75.471
+          ],
+          "min_ms": 72.737,
+          "median_ms": 75.471,
+          "mean_ms": 78.444,
+          "p95_ms": 93.066,
+          "max_ms": 93.066,
+          "median_post_phys_mb": 7.88
+        },
+        "extreme1": {
+          "samples_ms": [
+            16.047,
+            15.307,
+            15.858,
+            15.656,
+            15.861
+          ],
+          "min_ms": 15.307,
+          "median_ms": 15.858,
+          "mean_ms": 15.746,
+          "p95_ms": 16.047,
+          "max_ms": 16.047,
+          "median_post_phys_mb": 7.2
+        },
+        "extreme2": {
+          "samples_ms": [
+            16.576,
+            16.205,
+            15.844,
+            16.363,
+            16.31
+          ],
+          "min_ms": 15.844,
+          "median_ms": 16.31,
+          "mean_ms": 16.26,
+          "p95_ms": 16.576,
+          "max_ms": 16.576,
+          "median_post_phys_mb": 7.34
+        },
+        "extreme3": {
+          "samples_ms": [
+            21.111,
+            20.144,
+            21.172,
+            21.032,
+            21.28
+          ],
+          "min_ms": 20.144,
+          "median_ms": 21.111,
+          "mean_ms": 20.948,
+          "p95_ms": 21.28,
+          "max_ms": 21.28,
+          "median_post_phys_mb": 7.74
+        }
+      }
+    },
+    "cold1000": {
+      "thermal_states": [
+        "nominal"
+      ],
+      "stages": {
+        "baseline": {
+          "samples_ms": [
+            707.177,
+            688.969,
+            689.647,
+            694.365,
+            677.608
+          ],
+          "min_ms": 677.608,
+          "median_ms": 689.647,
+          "mean_ms": 691.553,
+          "p95_ms": 707.177,
+          "max_ms": 707.177,
+          "median_post_phys_mb": 18.09
+        },
+        "extreme1": {
+          "samples_ms": [
+            113.306,
+            113.851,
+            118.545,
+            163.503,
+            112.908
+          ],
+          "min_ms": 112.908,
+          "median_ms": 113.851,
+          "mean_ms": 124.423,
+          "p95_ms": 163.503,
+          "max_ms": 163.503,
+          "median_post_phys_mb": 9.19
+        },
+        "extreme2": {
+          "samples_ms": [
+            120.441,
+            118.371,
+            132.373,
+            166.273,
+            119.13
+          ],
+          "min_ms": 118.371,
+          "median_ms": 120.441,
+          "mean_ms": 131.318,
+          "p95_ms": 166.273,
+          "max_ms": 166.273,
+          "median_post_phys_mb": 8.38
+        },
+        "extreme3": {
+          "samples_ms": [
+            130.098,
+            123.832,
+            127.505,
+            122.519,
+            133.09
+          ],
+          "min_ms": 122.519,
+          "median_ms": 127.505,
+          "mean_ms": 127.409,
+          "p95_ms": 133.09,
+          "max_ms": 133.09,
+          "median_post_phys_mb": 8.74
+        }
+      }
+    },
+    "cold300heavy": {
+      "thermal_states": [
+        "nominal"
+      ],
+      "stages": {
+        "baseline": {
+          "samples_ms": [
+            16549.888,
+            16396.088,
+            16494.323
+          ],
+          "min_ms": 16396.088,
+          "median_ms": 16494.323,
+          "mean_ms": 16480.1,
+          "p95_ms": 16549.888,
+          "max_ms": 16549.888,
+          "median_post_phys_mb": 83.49
+        },
+        "extreme1": {
+          "samples_ms": [
+            4716.943,
+            4646.431,
+            4675.406
+          ],
+          "min_ms": 4646.431,
+          "median_ms": 4675.406,
+          "mean_ms": 4679.593,
+          "p95_ms": 4716.943,
+          "max_ms": 4716.943,
+          "median_post_phys_mb": 80.5
+        },
+        "extreme2": {
+          "samples_ms": [
+            4781.686,
+            4736.951,
+            4721.36
+          ],
+          "min_ms": 4721.36,
+          "median_ms": 4736.951,
+          "mean_ms": 4746.666,
+          "p95_ms": 4781.686,
+          "max_ms": 4781.686,
+          "median_post_phys_mb": 7.3
+        },
+        "extreme3": {
+          "samples_ms": [
+            7078.717,
+            10921.947,
+            7038.697
+          ],
+          "min_ms": 7038.697,
+          "median_ms": 7078.717,
+          "mean_ms": 8346.454,
+          "p95_ms": 10921.947,
+          "max_ms": 10921.947,
+          "median_post_phys_mb": 7.63
+        }
+      }
+    }
+  }
+}
