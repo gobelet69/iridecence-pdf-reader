@@ -1,0 +1,19 @@
+{
+  "arch" : "B",
+  "fullpage_50_p50_ms" : 0.69999999999999996,
+  "fullpage_50_p95_ms" : 1.1100000000000001,
+  "fullpage_cpu_s" : 0.042000000000000003,
+  "fullpage_phys_delta_mb" : 9.2699999999999996,
+  "fullpage_port_delta" : 9,
+  "functional_gaps" : [
+    "No native PDFView text selection \/ PDFSelection",
+    "No built-in PDFAnnotation editing\/hit-testing",
+    "No AcroForm widget interaction",
+    "No automatic PDF link \/ outline destination handling",
+    "No built-in PDFKit NSAccessibility text tree"
+  ],
+  "thumb120_fresh_phys_delta_mb" : 0.35999999999999999,
+  "thumb120_fresh_total_ms" : 9.2400000000000002,
+  "thumb120_reuse_phys_delta_mb" : 0.23000000000000001,
+  "thumb120_reuse_total_ms" : 6.6500000000000004
+}

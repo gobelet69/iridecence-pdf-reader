@@ -1,0 +1,233 @@
+=== VMMAP SUMMARY ===
+Process:         rootcause [13972]
+Path:            /private/tmp/*/rootcause
+Load Address:    0x102b64000
+Identifier:      rootcause
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  bash [13971]
+Target Type:     corpse
+
+Date/Time:       2026-12-15 3:57:18.881 PM +0100
+Launch Time:     2026-12-15 3:57:13.352 PM +0100
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/vmmap
+
+Physical footprint:         395.1M
+Physical footprint (peak):  407.4M
+Idle exit:                  untracked
+----
+
+ReadOnly portion of Libraries: Total=2.3G resident=137.2M(6%) swapped_out_or_unallocated=2.2G(94%)
+Writable regions: Total=304.1M written=6353K(2%) resident=126.4M(42%) swapped_out=50.6M(17%) unallocated=127.1M(42%)
+
+                                VIRTUAL RESIDENT    DIRTY  SWAPPED VOLATILE   NONVOL    EMPTY   REGION 
+REGION TYPE                        SIZE     SIZE     SIZE     SIZE     SIZE     SIZE     SIZE    COUNT (non-coalesced) 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+Accelerate Framework               128K     128K      16K     112K       0K     128K       0K        1 
+Activity Tracing                   256K      32K      32K       0K       0K      32K       0K        1 
+CG Image                          12.0M    2240K    2240K     9.8M       0K       0K       0K      221 
+ColorSync                           16K       0K       0K      16K       0K       0K       0K        1 
+CoreAnimation                     17.5M    4016K    3472K    5616K       0K    2960K    8736K      956 
+CoreGraphics                        48K      32K      32K      16K       0K       0K       0K        3 
+CoreUI Image Data                  272K       0K       0K     272K       0K       0K       0K        2 
+Deferred Reclaim                  64.0M      16K      16K       0K       0K       0K       0K        1 
+Foundation                          16K      16K      16K       0K       0K       0K       0K        1 
+Guard                            385.0G       0K       0K       0K       0K       0K       0K        1 
+IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2 
+IOAccelerator (graphics)          7056K    7056K    6720K     336K       0K    7056K       0K       51 
+IOKit                              128K      64K      64K       0K       0K      16K       0K        8 
+IOSurface                        200.9M   200.5M    51.5M   149.1M       0K   200.5M       0K       64 
+Malloc                            1024K     112K     112K     112K       0K       0K       0K        1         see MALLOC ZONE table below
+Malloc Guard Page                   32K       0K       0K       0K       0K       0K       0K        2         see MALLOC ZONE table below
+Malloc Metadata                    544K     128K     128K     416K       0K       0K       0K        6         see MALLOC ZONE table below
+Malloc Metadata metadata          1680K     784K     784K      96K       0K       0K       0K        3         see MALLOC ZONE table below
+Malloc Nano metadata                64K      64K      64K       0K       0K       0K       0K        2         see MALLOC ZONE table below
+Malloc Small                     163.2M   110.2M   110.2M    36.3M       0K       0K       0K      465         see MALLOC ZONE table below
+Malloc Small (empty)              12.8M    2192K    2192K    2912K       0K       0K       0K       11         see MALLOC ZONE table below
+Malloc Tiny                       4096K     352K     352K      16K       0K       0K       0K        1         see MALLOC ZONE table below
+OS Alloc Once                       32K      16K      16K       0K       0K       0K       0K        1 
+Stack                             26.6M    1344K    1312K     320K       0K       0K       0K       36 
+Stack (reserved)                   544K       0K       0K       0K       0K       0K       0K        1         reserved VM address space (unallocated)
+Stack Guard                       56.6M       0K       0K       0K       0K       0K       0K       37 
+Untagged                            16K      16K      16K       0K       0K       0K       0K        1 
+__AUTH                            3840K     486K      81K     439K       0K       0K       0K      364 
+__AUTH_CONST                      58.3M    9117K       0K       0K       0K       0K       0K      601 
+__CTF                               824      824       0K       0K       0K       0K       0K        1 
+__DATA                            20.5M     977K     233K    1628K       0K       0K       0K      605 
+__DATA_CONST                      28.3M    5797K      16K       0K       0K       0K       0K      603 
+__DATA_DIRTY                      4381K     346K     331K    1556K       0K       0K       0K      536 
+__FONT_DATA                        2352     2352       0K       0K       0K       0K       0K        1 
+__LINKEDIT                         1.6G    4704K       0K       0K       0K       0K       0K        3 
+__OBJC_RO                        118.0M    8890K       0K       0K       0K       0K       0K        1 
+__OBJC_RW                         2735K     384K       0K      47K       0K       0K       0K        1 
+__TEXT                           755.9M   132.6M       0K       0K       0K       0K       0K      679 
+__TPRO_CONST                       132K      20K      16K      32K       0K       0K       0K        4 
+mapped file                      431.8M    23.3M       0K       0K       0K       0K       0K       45 
+owned unmapped                    4224K    4096K    4096K     128K       0K       0K       0K       34 
+owned unmapped (graphics)         1040K    1040K    1040K       0K       0K       0K       0K       21 
+owned unmapped (neural)              0K     224K       0K       0K       0K       0K       0K        1 
+page table in kernel               865K     865K     865K       0K       0K       0K       0K        1 
+shared memory                     1424K     256K     256K      32K       0K       0K       0K       18 
+unused but dirty shlib __DATA      614K     140K     140K     474K       0K       0K       0K      382 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+TOTAL                            388.5G   521.3M   185.8M   209.4M       0K   210.5M    8736K     5781 
+TOTAL, minus reserved VM space   388.5G   521.3M   185.8M   209.4M       0K   210.5M    8736K     5781 
+
+                                          VIRTUAL   RESIDENT      DIRTY    SWAPPED ALLOCATION      BYTES DIRTY+SWAP          REGION
+MALLOC ZONE                                  SIZE       SIZE       SIZE       SIZE      COUNT  ALLOCATED  FRAG SIZE  % FRAG   COUNT
+===========                               =======  =========  =========  =========  =========  =========  =========  ======  ======
+DefaultMallocZone_0x10323c000              176.5M     109.1M     109.1M      38.7M    1025177     129.1M      18.7M     13%     263
+QuartzCore_0x10784c000                      4928K      4208K      4208K       496K      49177      4034K       670K     15%     200
+AttributeGraph_0x77ccd489a0                 1024K       112K       112K       112K       5395       185K        39K     18%       1
+AttributeGraph graph data_0x10abd8000        256K       160K       160K        96K        155        40K       216K     85%      12
+objc-class_rw_t_0x1032e4000                  128K       128K       128K         0K       4208        99K        29K     23%       7
+DefaultPurgeableMallocZone_0x1157bc000         0K         0K         0K         0K          0         0K         0K      0%       0
+===========                               =======  =========  =========  =========  =========  =========  =========  ======  ======
+TOTAL                                      182.7M     113.6M     113.6M      39.3M    1084112     133.3M      19.6M     13%     483
+
+
+=== HEAP TOP 60 ===
+Process:         rootcause [13972]
+Path:            /private/tmp/*/rootcause
+Load Address:    0x102b64000
+Identifier:      rootcause
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  bash [13971]
+Target Type:     corpse
+Date/Time:       2026-12-15 3:57:21.694 PM +0100
+Launch Time:     2026-12-15 3:57:13.352 PM +0100
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/heap
+Physical footprint:         383.1M
+Physical footprint (peak):  407.4M
+Idle exit:                  untracked
+----
+Process 13972: 6 zones
+All zones: 1084106 nodes malloced - Sizes: 1984KB[12] 320KB[1] 288KB[1] 224KB[1] 128KB[2] 96KB[2] 80KB[2] 64KB[4] 48KB[72] 32KB[7] 24KB[12] 20KB[6] 16KB[78] 14KB[6] 12KB[7] 10KB[627] 8KB[223] 7KB[6] 6KB[40] 5KB[74] 4KB[2440] 3.5KB[565] 3KB[138] 2.5KB[485] 2KB[1770] 1.75KB[193] 1.5KB[246] 1.25KB[258] 1KB[1535] 896[976] 768[2170] 640[2973] 512[1961] 448[6589] 384[6912] 336[1] 320[20308] 276[1] 272[17] 256[10067] 240[5] 232[1] 224[5704] 216[1] 212[1] 200[1] 192[12753] 184[2] 172[4] 171[1] 167[1] 160[19277] 159[1] 158[1] 156[4] 152[15] 151[1] 148[6] 144[8] 140[1] 136[7] 128[39055] 121[1] 120[9] 119[1] 116[7] 112[74212] 110[6] 108[5] 104[49] 103[1] 101[2] 100[4] 96[20263] 92[24] 91[3] 88[54] 87[1] 85[3] 84[111] 80[63333] 79[9] 78[1] 76[54] 75[4] 73[4] 72[84] 71[1] 70[4] 68[121] 66[1] 65[9] 64[169769] 63[1] 60[46] 59[1] 58[5] 57[6] 56[99] 55[14] 54[1] 52[75] 51[21] 50[1] 49[17] 48[176158] 47[3] 44[14] 42[4] 41[3] 40[195] 39[13] 38[1] 37[2] 36[116] 35[2] 34[7] 33[43] 32[343341] 31[68] 30[6] 29[9] 28[590] 27[5] 26[4] 25[4] 24[249] 23[8] 22[9] 21[2] 20[71] 19[3] 18[10] 17[30] 16[95857] 15[8] 13[33] 12[214] 11[4] 10[7] 9[23] 8[546] 4[301] 1[68] 
+Found:  1634 ObjC classes  810 Swift classes  294 C++ classes  233 CFTypes
+Type names for non-objects could be derived from allocation backtraces if the process used MallocStackLogging
+-----------------------------------------------------------------------
+All zones: 1084106 nodes (139837060 bytes)
+   COUNT      BYTES       AVG   CLASS_NAME                                        TYPE    BINARY
+   =====      =====       ===   ==========                                        ====    ======
+  244501   52394647     214.3   non-object                                                
+    2180    8929280    4096.0   @autoreleasepool content                          C       libobjc.A.dylib
+    3582    6031072    1683.7   NSArray._list (id[])                              C       CoreFoundation
+   50110    5612320     112.0   CUIRenditionKey                                   ObjC    CoreUI
+    1203    2463744    2048.0   std::__shared_ptr_emplace<CG::PDFPageCore>        C++     CoreGraphics
+   35164    2158944      61.4   CFString                                          ObjC    CoreFoundation
+    4026    1803648     448.0   _NSViewLayoutAux                                  ObjC    AppKit
+    6139    1571584     256.0   CUINamedVectorGlyph                               ObjC    CoreUI
+    1020    1563808    1533.1   CFData                                            ObjC    CoreFoundation
+   45975    1471200      32.0   NSNumber                                          ObjC    CoreFoundation
+   16106    1288480      80.0   NSLayoutConstraint                                ObjC    CoreAutoLayout
+    6139    1178688     192.0   NSSymbolImageRep                                  ObjC    AppKit
+    1891    1173504     620.6   Class.methodCache._buckets (bucket_t)             C       libobjc.A.dylib
+   23180    1112640      48.0   NSMutableArray                                    ObjC    CoreFoundation
+    7844    1004032     128.0   NSMapTable                                        ObjC    Foundation
+     980    1003520    1024.0   CGDisplayList                                     CFType  CoreGraphics
+   18442     946608      51.3   NSArray                                           ObjC    CoreFoundation
+   29114     931648      32.0   NSKeyValueDependency                              ObjC    AppKit
+   25750     879760      34.2   NSConcreteValue                                   ObjC    Foundation
+    7736     869296     112.4   NSMutableDictionary (Storage)                     C       CoreFoundation
+   16685     800880      48.0   CFSet                                             ObjC    CoreFoundation
+   12278     785792      64.0   CUINamedLookup                                    ObjC    CoreUI
+   12102     774528      64.0   NSISRestrictedToZeroMarkerVariable                ObjC    CoreAutoLayout
+   14999     732144      48.8   __NSMallocBlock__                                 ObjC    libsystem_blocks.dylib
+      55     709440   12898.9   Swift Metadata                                    C       libswiftCore.dylib
+    8760     700800      80.0   NSHashTable                                       ObjC    Foundation
+    2189     700480     320.0   Gestures.GestureNode<()>                          Swift   Gestures
+   16672     696416      41.8   CFSet (Value Storage)                             C       CoreFoundation
+    4062     649920     160.0   CGPDFDictionary                                   CFType  CoreGraphics
+    2008     642560     320.0   CGImage                                           CFType  CoreGraphics
+   18550     633792      34.2   NSMutableArray (Storage)                          C       CoreFoundation
+     201     631680    3142.7   __DataStorage._bytes (malloc)                             Foundation
+    1910     611200     320.0   CGDataProvider                                    CFType  CoreGraphics
+    5105     571760     112.0   NSTextFieldBezelConfiguration                     ObjC    AppKit
+=== LEAKS ===
+Target process is an ancestor and permitting live process for ancestors so not generating a corpse to save resources by default.
+Process:         rootcause [13972]
+Path:            /private/tmp/*/rootcause
+Load Address:    0x102b64000
+Identifier:      rootcause
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  bash [13971]
+Target Type:     live task
+Date/Time:       2026-12-15 3:57:25.582 PM +0100
+Launch Time:     2026-12-15 3:57:13.352 PM +0100
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/leaks
+Physical footprint:         383.7M
+Physical footprint (peak):  407.4M
+Idle exit:                  untracked
+----
+leaks Report Version: 4.0
+Process 13972: 1083493 nodes malloced for 137243 KB
+Process 13972: 415 leaks for 19968 total leaked bytes.
+    415 (19.5K) << TOTAL >>
+      139 (6.52K) ROOT CYCLE: <NSXPCConnection 0x77cd046760> [160]
+         6 (752 bytes) _connection --> ROOT CYCLE: <xpc_connection_t 0x77ccca1040> [320]
+            4 (384 bytes) ROOT CYCLE: <dispatch_mach_t 0x77cd046800> [160]
+               1 (64 bytes) ROOT CYCLE: 0x77cd04f9c0 [64]
+               1 (128 bytes) 0x77ccc0e700 [128]
+               1 (32 bytes) 0x7d7e004120 [32]
+            1 (48 bytes) ROOT CYCLE: <__NSMallocBlock__ 0x77ccc67e40> [48]
+               __strong [capture] --> CYCLE BACK TO <NSXPCConnection 0x77cd046760> [160]
+         122 (5.05K) _remoteObjectInterface --> <NSXPCInterface 0x77ccd39800> [64]
+            121 (4.98K) _methodInfo --> <CFDictionary 0x77cd161cc0> [64]
+               119 (4.55K) <CFDictionary (Value Storage) 0x77cd12cc00> [384]
+                  7 (336 bytes) 0x77ccc67f00 [48]
+                     4 (256 bytes) <NSArray 0x77cd210690> [48]
+                        1 (80 bytes) <NSSet 0x77cccf8fa0> [80]
+                        1 (80 bytes) list --> <NSSet 0x77cccf8be0> [80]
+                        1 (48 bytes) <NSSet 0x77cd2106c0> [48]
+                     2 (32 bytes) <NSArray 0x77cd148b50> [16]
+                        1 (16 bytes) __strong _object --> <NSSet 0x77cd148b60> [16]
+                  7 (320 bytes) 0x77ccdbc000 [48]
+                     3 (144 bytes) <NSArray 0x77cd210c00> [48]
+                        1 (48 bytes) <NSSet 0x77cd210c30> [48]
+                        1 (48 bytes) list --> <NSSet 0x77cd210ba0> [48]
+                     3 (128 bytes) <NSArray 0x77ccdb05c0> [32]
+                        1 (48 bytes) <NSSet 0x77cd210cf0> [48]
+                        1 (48 bytes) list --> <NSSet 0x77cd210c90> [48]
+                  7 (304 bytes) 0x77ccdbc030 [48]
+                     4 (192 bytes) <NSArray 0x77cd210db0> [48]
+                        1 (48 bytes) <NSSet 0x77cd210de0> [48]
+                        1 (48 bytes) <NSSet 0x77cd210e40> [48]
+                        1 (48 bytes) list --> <NSSet 0x77cd210d50> [48]
+                     2 (64 bytes) <NSArray 0x77cd148bd0> [16]
+                        1 (48 bytes) __strong _object --> <NSSet 0x77cd210ea0> [48]
+                  6 (272 bytes) 0x77ccdb8000 [48]
+                     3 (144 bytes) <NSArray 0x77cd210ab0> [48]
+                        1 (48 bytes) <NSSet 0x77cd210ae0> [48]
+                        1 (48 bytes) list --> <NSSet 0x77cd210a50> [48]
+                     2 (80 bytes) <NSArray 0x77ccdb0640> [32]
+                        1 (48 bytes) <NSSet 0x77cd210b40> [48]
+                  6 (256 bytes) 0x77ccc67fc0 [48]
+                     3 (144 bytes) <NSArray 0x77cd210960> [48]
+                        1 (48 bytes) <NSSet 0x77cd210990> [48]
+                        1 (48 bytes) list --> <NSSet 0x77cd210900> [48]
+                     2 (64 bytes) <NSArray 0x77cd148bc0> [16]
+                        1 (48 bytes) __strong _object --> <NSSet 0x77cd2109f0> [48]
+                  6 (224 bytes) 0x77ccc67d20 [48]
+                     3 (144 bytes) <NSArray 0x77cd210120> [48]
+                        1 (48 bytes) <NSSet 0x77cd210180> [48]
+                        1 (48 bytes) list --> <NSSet 0x77cd210060> [48]
+                     2 (32 bytes) <NSArray 0x77cd148ad0> [16]
+                        1 (16 bytes) __strong _object --> <NSSet 0x77cd148ae0> [16]
+                  6 (224 bytes) 0x77ccc67e70 [48]
+                     3 (144 bytes) <NSArray 0x77cd210240> [48]
+                        1 (48 bytes) <NSSet 0x77cd2101b0> [48]
+                        1 (48 bytes) list --> <NSSet 0x77cd210480> [48]
+                     2 (32 bytes) <NSArray 0x77cd148ab0> [16]
+                        1 (16 bytes) __strong _object --> <NSSet 0x77cd148ac0> [16]
+                  5 (176 bytes) 0x77ccc67330 [48]

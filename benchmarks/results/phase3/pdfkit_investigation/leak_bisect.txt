@@ -1,0 +1,6 @@
+BISECT mode=ws_only E0=31.2MB E1=31.6MB E5=31.1MB dPhys(E1->E5)=-0.50MB dPorts=+1 (E1=208->E5=209) dThreads=+0
+BISECT mode=ocr_only E0=31.4MB E1=55.8MB E5=62.6MB dPhys(E1->E5)=+6.75MB dPorts=+5 (E1=230->E5=235) dThreads=+1
+BISECT mode=open_close_only E0=31.3MB E1=63.4MB E5=92.9MB dPhys(E1->E5)=+29.53MB dPorts=+2 (E1=218->E5=220) dThreads=+0
+BISECT mode=open_switch_close E0=31.1MB E1=122.1MB E5=237.1MB dPhys(E1->E5)=+114.97MB dPorts=+686 (E1=469->E5=1155) dThreads=-2
+BISECT mode=single_doc_nav_zoom E0=31.2MB E1=146.6MB E5=444.2MB dPhys(E1->E5)=+297.63MB dPorts=+97 (E1=308->E5=405) dThreads=+16
+BISECT mode=full_appdelegate_ui E0=31.2MB E1=223.0MB E5=623.0MB dPhys(E1->E5)=+400.00MB dPorts=+790 (E1=512->E5=1302) dThreads=+17

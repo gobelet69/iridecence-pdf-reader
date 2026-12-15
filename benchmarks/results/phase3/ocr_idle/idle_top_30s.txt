@@ -1,0 +1,91 @@
+Processes: 771 total, 4 running, 767 sleeping, 4547 threads 
+2026/12/15 16:02:32
+Load Avg: 4.87, 6.34, 6.62 
+CPU usage: 18.21% user, 18.58% sys, 63.19% idle 
+SharedLibs: 282M resident, 57M data, 57M linkedit.
+MemRegions: 764335 total, 1048M resident, 94M private, 648M shared.
+PhysMem: 7470M used (1988M wired, 3103M compressor), 149M unused.
+VM: 410T vsize, 57G framework vsize, 32752220(0) swapins, 36485936(0) swapouts.
+Networks: packets: 59927434/47G in, 49173280/44G out.
+Disks: 443948556/8606G read, 263863248/6070G written.
+
+PID    COMMAND     %CPU IDLEW CSW  MEM PURG #TH #PORTS
+16210  Iridescence 0.0  0     9497 89M 0B   15  270   
+Processes: 770 total, 34 running, 736 sleeping, 4546 threads 
+2026/12/15 16:02:37
+Load Avg: 4.72, 6.29, 6.60 
+CPU usage: 17.62% user, 12.3% sys, 70.34% idle 
+SharedLibs: 282M resident, 57M data, 57M linkedit.
+MemRegions: 0 total, 0B resident, 94M private, 648M shared.
+PhysMem: 7537M used (1936M wired, 3244M compressor), 81M unused.
+VM: 410T vsize, 57G framework vsize, 32752461(241) swapins, 36485936(0) swapouts.
+Networks: packets: 59928410/47G in, 49175264/44G out.
+Disks: 443957496/8607G read, 263866663/6070G written.
+
+PID    COMMAND     %CPU IDLEW CSW   MEM  PURG #TH #PORTS
+16210  Iridescence 0.0  0     9520+ 76M- 0B   10  260-  
+Processes: 770 total, 11 running, 759 sleeping, 4609 threads 
+2026/12/15 16:02:42
+Load Avg: 4.42, 6.20, 6.56 
+CPU usage: 14.99% user, 11.58% sys, 73.42% idle 
+SharedLibs: 282M resident, 57M data, 57M linkedit.
+MemRegions: 0 total, 0B resident, 94M private, 648M shared.
+PhysMem: 7530M used (1970M wired, 3305M compressor), 89M unused.
+VM: 410T vsize, 57G framework vsize, 32752815(354) swapins, 36485936(0) swapouts.
+Networks: packets: 59928544/47G in, 49175396/44G out.
+Disks: 443964420/8607G read, 263873098/6071G written.
+
+PID    COMMAND     %CPU IDLEW CSW   MEM  PURG #TH #PORTS
+16210  Iridescence 0.0  0     9527+ 76M  0B   10  260   
+Processes: 771 total, 4 running, 1 stuck, 766 sleeping, 4580 threads 
+2026/12/15 16:02:48
+Load Avg: 4.23, 6.13, 6.54 
+CPU usage: 19.47% user, 15.78% sys, 64.73% idle 
+SharedLibs: 282M resident, 57M data, 57M linkedit.
+MemRegions: 47 total, 1184K resident, 94M private, 648M shared.
+PhysMem: 7491M used (1972M wired, 3212M compressor), 128M unused.
+VM: 410T vsize, 57G framework vsize, 32754253(1438) swapins, 36485936(0) swapouts.
+Networks: packets: 59928685/47G in, 49175530/44G out.
+Disks: 443976888/8607G read, 263876567/6071G written.
+
+PID    COMMAND     %CPU IDLEW CSW   MEM  PURG #TH #PORTS
+16210  Iridescence 0.4  0     9939+ 76M  0B   9   257-  
+Processes: 771 total, 4 running, 767 sleeping, 4610 threads 
+2026/12/15 16:02:53
+Load Avg: 4.29, 6.11, 6.53 
+CPU usage: 17.28% user, 12.53% sys, 70.18% idle 
+SharedLibs: 282M resident, 57M data, 57M linkedit.
+MemRegions: 0 total, 0B resident, 94M private, 648M shared.
+PhysMem: 7465M used (2016M wired, 2995M compressor), 153M unused.
+VM: 410T vsize, 57G framework vsize, 32755316(1063) swapins, 36485936(0) swapouts.
+Networks: packets: 59928827/47G in, 49175667/44G out.
+Disks: 443989567/8607G read, 263886207/6072G written.
+
+PID    COMMAND     %CPU IDLEW CSW    MEM  PURG #TH  #PORTS
+16210  Iridescence 14.5 0     10772+ 84M+ 0B   29/1 296+  
+Processes: 771 total, 4 running, 767 sleeping, 4456 threads 
+2026/12/15 16:02:58
+Load Avg: 4.11, 6.04, 6.50 
+CPU usage: 17.11% user, 7.85% sys, 75.3% idle 
+SharedLibs: 282M resident, 57M data, 57M linkedit.
+MemRegions: 0 total, 0B resident, 94M private, 648M shared.
+PhysMem: 7534M used (2011M wired, 3151M compressor), 85M unused.
+VM: 410T vsize, 57G framework vsize, 32755344(28) swapins, 36485936(0) swapouts.
+Networks: packets: 59928922/47G in, 49175781/44G out.
+Disks: 443993114/8607G read, 263888265/6072G written.
+
+PID    COMMAND     %CPU IDLEW CSW    MEM  PURG #TH  #PORTS
+16210  Iridescence 28.1 0     11018+ 80M- 0B   9    275-  
+Processes: 771 total, 3 running, 1 stuck, 767 sleeping, 4482 threads 
+2026/12/15 16:03:03
+Load Avg: 4.02, 5.99, 6.48 
+CPU usage: 16.17% user, 9.88% sys, 73.93% idle 
+SharedLibs: 282M resident, 57M data, 57M linkedit.
+MemRegions: 0 total, 0B resident, 94M private, 648M shared.
+PhysMem: 7504M used (2068M wired, 3315M compressor), 115M unused.
+VM: 410T vsize, 57G framework vsize, 32755524(180) swapins, 36485968(32) swapouts.
+Networks: packets: 59929041/47G in, 49175884/44G out.
+Disks: 443998883/8607G read, 263890373/6072G written.
+
+PID    COMMAND     %CPU IDLEW CSW    MEM  PURG #TH  #PORTS
+16210  Iridescence 0.2  0     11154+ 80M  0B   9    275   

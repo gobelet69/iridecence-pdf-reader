@@ -1,0 +1,8 @@
+--- /tmp/p3-isa-cmp.9v2PBo/m1/iridx_store.dis	2026-12-15 15:45:36
++++ /tmp/p3-isa-cmp.9v2PBo/m2/iridx_store.dis	2026-12-15 15:45:38
+@@ -1,4 +1,4 @@
+-/tmp/p3-isa-cmp.9v2PBo/m1/iridx_store.o:
++/tmp/p3-isa-cmp.9v2PBo/m2/iridx_store.o:
+ (__TEXT,__text) section
+ _ir_set_prefer_arm64_asm:
+ 0000000000000000	adrp	x8, 0 ; 0x0

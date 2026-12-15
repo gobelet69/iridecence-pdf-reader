@@ -1,0 +1,143 @@
+{
+  "arch" : "E",
+  "heavy300_helper_worker_sweep" : [
+    {
+      "median_ms" : 18638.610000000001,
+      "r1_ms" : 17790.310000000001,
+      "r2_ms" : 19486.900000000001,
+      "workers" : 1
+    },
+    {
+      "median_ms" : 9015.6499999999996,
+      "r1_ms" : 8944.2900000000009,
+      "r2_ms" : 9087.0100000000002,
+      "workers" : 2
+    },
+    {
+      "median_ms" : 7246.8599999999997,
+      "r1_ms" : 6955.4099999999999,
+      "r2_ms" : 7538.3000000000002,
+      "workers" : 3
+    },
+    {
+      "median_ms" : 5040.9899999999998,
+      "r1_ms" : 5134.6700000000001,
+      "r2_ms" : 4947.3199999999997,
+      "workers" : 4
+    },
+    {
+      "median_ms" : 4502.4700000000003,
+      "r1_ms" : 4533.4300000000003,
+      "r2_ms" : 4471.5200000000004,
+      "workers" : 6
+    },
+    {
+      "median_ms" : 4234.3400000000001,
+      "r1_ms" : 4263.0600000000004,
+      "r2_ms" : 4205.6099999999997,
+      "workers" : 8
+    }
+  ],
+  "matrix" : [
+    {
+      "docs" : 5,
+      "gui_cpu_s" : 0.34599999999999997,
+      "gui_peak_mb" : 47.939999999999998,
+      "gui_phys_after_mb" : 47.939999999999998,
+      "gui_phys_delta_mb" : 41.810000000000002,
+      "mode" : "inprocess",
+      "wall_ms" : 176.63999999999999,
+      "workspace" : "tiny_5"
+    },
+    {
+      "docs" : 5,
+      "gui_cpu_s" : 0.0030000000000000001,
+      "gui_peak_mb" : 47.990000000000002,
+      "gui_phys_after_mb" : 47.990000000000002,
+      "gui_phys_delta_mb" : 0.050000000000000003,
+      "mode" : "helper",
+      "wall_ms" : 406.5,
+      "workspace" : "tiny_5"
+    },
+    {
+      "docs" : 15,
+      "gui_cpu_s" : 1.069,
+      "gui_peak_mb" : 64.75,
+      "gui_phys_after_mb" : 64.75,
+      "gui_phys_delta_mb" : 16.77,
+      "mode" : "inprocess",
+      "wall_ms" : 353.25,
+      "workspace" : "small_15"
+    },
+    {
+      "docs" : 15,
+      "gui_cpu_s" : 0.0040000000000000001,
+      "gui_peak_mb" : 64.780000000000001,
+      "gui_phys_after_mb" : 58.270000000000003,
+      "gui_phys_delta_mb" : -6.4800000000000004,
+      "mode" : "helper",
+      "wall_ms" : 412.00999999999999,
+      "workspace" : "small_15"
+    },
+    {
+      "docs" : 40,
+      "gui_cpu_s" : 2.827,
+      "gui_peak_mb" : 66.340000000000003,
+      "gui_phys_after_mb" : 66.340000000000003,
+      "gui_phys_delta_mb" : 8.0800000000000001,
+      "mode" : "inprocess",
+      "wall_ms" : 808.16999999999996,
+      "workspace" : "med_40"
+    },
+    {
+      "docs" : 40,
+      "gui_cpu_s" : 0.0070000000000000001,
+      "gui_peak_mb" : 66.379999999999995,
+      "gui_phys_after_mb" : 66.359999999999999,
+      "gui_phys_delta_mb" : 0.02,
+      "mode" : "helper",
+      "wall_ms" : 862.54999999999995,
+      "workspace" : "med_40"
+    },
+    {
+      "docs" : 300,
+      "gui_cpu_s" : 18.158000000000001,
+      "gui_peak_mb" : 66.390000000000001,
+      "gui_phys_after_mb" : 44.829999999999998,
+      "gui_phys_delta_mb" : -21.530000000000001,
+      "mode" : "inprocess",
+      "wall_ms" : 9336.1900000000005,
+      "workspace" : "heavy_300"
+    },
+    {
+      "docs" : 300,
+      "gui_cpu_s" : 0.045999999999999999,
+      "gui_peak_mb" : 66.390000000000001,
+      "gui_phys_after_mb" : 13.800000000000001,
+      "gui_phys_delta_mb" : -31.030000000000001,
+      "mode" : "helper",
+      "wall_ms" : 5594.4799999999996,
+      "workspace" : "heavy_300"
+    },
+    {
+      "docs" : 1000,
+      "gui_cpu_s" : 0.39800000000000002,
+      "gui_peak_mb" : 66.390000000000001,
+      "gui_phys_after_mb" : 14.609999999999999,
+      "gui_phys_delta_mb" : 0.82999999999999996,
+      "mode" : "inprocess",
+      "wall_ms" : 144.34,
+      "workspace" : "ws_1000"
+    },
+    {
+      "docs" : 1000,
+      "gui_cpu_s" : 0.035000000000000003,
+      "gui_peak_mb" : 66.390000000000001,
+      "gui_phys_after_mb" : 15.16,
+      "gui_phys_delta_mb" : 0.41999999999999998,
+      "mode" : "helper",
+      "wall_ms" : 197.03,
+      "workspace" : "ws_1000"
+    }
+  ]
+}

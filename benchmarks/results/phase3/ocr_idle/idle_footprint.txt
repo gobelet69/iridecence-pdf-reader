@@ -1,0 +1,54 @@
+======================================================================
+Iridescence [16210]: 64-bit    Footprint: 80 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+  35 MB        0 B          0 B         23    Malloc Small
+  31 MB        0 B          0 B         17    IOSurface
+2213 KB        0 B          0 B        942    __DATA_DIRTY
+2004 KB        0 B          0 B       1060    __DATA
+1328 KB        0 B          0 B         74    IOAccelerator (graphics)
+1216 KB        0 B          0 B         13    Malloc Metadata
+1056 KB        0 B          0 B         22    Owned physical footprint (unmapped) (graphics)
+ 832 KB        0 B          0 B         26    CoreAnimation
+ 769 KB        0 B          0 B          1    page table
+ 605 KB        0 B          0 B       2832    unused dyld shared cache area
+ 604 KB        0 B          0 B        700    __AUTH
+ 576 KB        0 B          0 B         24    Untagged
+ 432 KB        0 B          0 B         18    Stack
+ 304 KB        0 B          0 B          1    Malloc Tiny
+ 272 KB        0 B          0 B          2    CoreUI Image Data
+ 272 KB        0 B          0 B         10    CG Image
+ 128 KB        0 B          0 B          1    Accelerate Framework
+ 112 KB        0 B          0 B          4    __TPRO_CONST
+  80 KB        0 B          0 B          9    IOKit
+  64 KB        0 B          0 B          2    IOAccelerator
+  64 KB        0 B          0 B       1061    __DATA_CONST
+  63 KB        0 B          0 B          1    __OBJC_RW
+  32 KB        0 B          0 B          1    Activity Tracing
+  32 KB        0 B          0 B          1    Malloc Nano
+  32 KB        0 B          0 B          2    CoreGraphics
+  16 KB        0 B          0 B          1    Deferred Reclaim
+  16 KB        0 B          0 B          1    OS Alloc Once
+  16 KB        0 B          0 B          1    Foundation
+  16 KB        0 B          0 B          1    ColorSync
+    0 B      80 KB       400 KB          4    Owned physical footprint (unmapped) (neural) (nofootprint)
+    0 B    1712 KB          0 B         43    mapped file
+    0 B      48 KB          0 B       1147    __TEXT
+    0 B        0 B          0 B          1    __OBJC_RO
+    0 B        0 B          0 B          3    __LINKEDIT
+    0 B        0 B          0 B          1    __FONT_DATA
+    0 B        0 B          0 B          1    __CTF
+    0 B        0 B          0 B       1054    __AUTH_CONST
+    0 B        0 B          0 B          1    Neural Engine
+    0 B        0 B          0 B         14    Owned physical footprint (unmapped)
+    ---        ---          ---        ---    ---
+  80 MB    1840 KB       400 KB       9122    TOTAL
+
+Auxiliary data:
+    neural: 80 KB
+    neural_peak: 26 MB
+    phys_footprint: 80 MB
+    phys_footprint_peak: 101 MB
+

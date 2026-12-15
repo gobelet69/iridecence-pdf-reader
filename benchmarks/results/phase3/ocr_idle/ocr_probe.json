@@ -1,0 +1,203 @@
+{
+  "results" : [
+    {
+      "baseline_char_count" : 143,
+      "char_count" : 143,
+      "exact_text_match_v0" : true,
+      "fixture" : "english_dense",
+      "img_median_ms" : 0.059999999999999998,
+      "raster_median_ms" : 0.72999999999999998,
+      "total_median_ms" : 78.810000000000002,
+      "variant" : "v0_original_cow",
+      "vision_median_ms" : 77.680000000000007
+    },
+    {
+      "baseline_char_count" : 143,
+      "char_count" : 143,
+      "exact_text_match_v0" : true,
+      "fixture" : "english_dense",
+      "img_median_ms" : 0.059999999999999998,
+      "raster_median_ms" : 0.90000000000000002,
+      "total_median_ms" : 82.950000000000003,
+      "variant" : "v1_extreme2_malloc",
+      "vision_median_ms" : 81.799999999999997
+    },
+    {
+      "baseline_char_count" : 143,
+      "char_count" : 143,
+      "exact_text_match_v0" : true,
+      "fixture" : "english_dense",
+      "img_median_ms" : 0.02,
+      "raster_median_ms" : 0.42999999999999999,
+      "total_median_ms" : 73.030000000000001,
+      "variant" : "v2_zerocopy_provider",
+      "vision_median_ms" : 72.390000000000001
+    },
+    {
+      "baseline_char_count" : 143,
+      "char_count" : 143,
+      "exact_text_match_v0" : true,
+      "fixture" : "english_dense",
+      "img_median_ms" : 0.02,
+      "raster_median_ms" : 0.42999999999999999,
+      "total_median_ms" : 64.640000000000001,
+      "variant" : "v3_cvpixelbuffer_bgra",
+      "vision_median_ms" : 63.689999999999998
+    },
+    {
+      "baseline_char_count" : 143,
+      "char_count" : 143,
+      "exact_text_match_v0" : true,
+      "fixture" : "english_dense",
+      "img_median_ms" : 0.02,
+      "raster_median_ms" : 0.17000000000000001,
+      "total_median_ms" : 69,
+      "variant" : "v4_cvpixelbuffer_gray8",
+      "vision_median_ms" : 68.769999999999996
+    },
+    {
+      "baseline_char_count" : 143,
+      "char_count" : 143,
+      "exact_text_match_v0" : true,
+      "fixture" : "english_dense",
+      "img_median_ms" : 0.02,
+      "raster_median_ms" : 0.35999999999999999,
+      "total_median_ms" : 107.25,
+      "variant" : "v5_cgpdf_zerocopy",
+      "vision_median_ms" : 98.939999999999998
+    },
+    {
+      "baseline_char_count" : 206,
+      "char_count" : 206,
+      "exact_text_match_v0" : true,
+      "fixture" : "french_accents",
+      "img_median_ms" : 0.059999999999999998,
+      "raster_median_ms" : 1.03,
+      "total_median_ms" : 110.64,
+      "variant" : "v0_original_cow",
+      "vision_median_ms" : 109.16
+    },
+    {
+      "baseline_char_count" : 206,
+      "char_count" : 206,
+      "exact_text_match_v0" : true,
+      "fixture" : "french_accents",
+      "img_median_ms" : 0.059999999999999998,
+      "raster_median_ms" : 1.02,
+      "total_median_ms" : 105.34999999999999,
+      "variant" : "v1_extreme2_malloc",
+      "vision_median_ms" : 103.73999999999999
+    },
+    {
+      "baseline_char_count" : 206,
+      "char_count" : 206,
+      "exact_text_match_v0" : true,
+      "fixture" : "french_accents",
+      "img_median_ms" : 0.02,
+      "raster_median_ms" : 0.67000000000000004,
+      "total_median_ms" : 99.439999999999998,
+      "variant" : "v2_zerocopy_provider",
+      "vision_median_ms" : 98.629999999999995
+    },
+    {
+      "baseline_char_count" : 206,
+      "char_count" : 206,
+      "exact_text_match_v0" : true,
+      "fixture" : "french_accents",
+      "img_median_ms" : 0.02,
+      "raster_median_ms" : 0.70999999999999996,
+      "total_median_ms" : 105.59,
+      "variant" : "v3_cvpixelbuffer_bgra",
+      "vision_median_ms" : 104.73999999999999
+    },
+    {
+      "baseline_char_count" : 206,
+      "char_count" : 206,
+      "exact_text_match_v0" : true,
+      "fixture" : "french_accents",
+      "img_median_ms" : 0.02,
+      "raster_median_ms" : 0.28999999999999998,
+      "total_median_ms" : 96.590000000000003,
+      "variant" : "v4_cvpixelbuffer_gray8",
+      "vision_median_ms" : 96.209999999999994
+    },
+    {
+      "baseline_char_count" : 206,
+      "char_count" : 205,
+      "exact_text_match_v0" : false,
+      "fixture" : "french_accents",
+      "img_median_ms" : 0.02,
+      "raster_median_ms" : 0.46999999999999997,
+      "total_median_ms" : 79.359999999999999,
+      "variant" : "v5_cgpdf_zerocopy",
+      "vision_median_ms" : 78.769999999999996
+    },
+    {
+      "baseline_char_count" : 1415,
+      "char_count" : 1415,
+      "exact_text_match_v0" : true,
+      "fixture" : "scanned_full",
+      "img_median_ms" : 0.059999999999999998,
+      "raster_median_ms" : 16.010000000000002,
+      "total_median_ms" : 185.16999999999999,
+      "variant" : "v0_original_cow",
+      "vision_median_ms" : 168.59999999999999
+    },
+    {
+      "baseline_char_count" : 1415,
+      "char_count" : 1415,
+      "exact_text_match_v0" : false,
+      "fixture" : "scanned_full",
+      "img_median_ms" : 0.059999999999999998,
+      "raster_median_ms" : 7.6500000000000004,
+      "total_median_ms" : 175.31999999999999,
+      "variant" : "v1_extreme2_malloc",
+      "vision_median_ms" : 167.31
+    },
+    {
+      "baseline_char_count" : 1415,
+      "char_count" : 1415,
+      "exact_text_match_v0" : false,
+      "fixture" : "scanned_full",
+      "img_median_ms" : 0.029999999999999999,
+      "raster_median_ms" : 7.0300000000000002,
+      "total_median_ms" : 178.13999999999999,
+      "variant" : "v2_zerocopy_provider",
+      "vision_median_ms" : 170.81
+    },
+    {
+      "baseline_char_count" : 1415,
+      "char_count" : 1415,
+      "exact_text_match_v0" : false,
+      "fixture" : "scanned_full",
+      "img_median_ms" : 0.029999999999999999,
+      "raster_median_ms" : 7.1500000000000004,
+      "total_median_ms" : 170.87,
+      "variant" : "v3_cvpixelbuffer_bgra",
+      "vision_median_ms" : 163.47999999999999
+    },
+    {
+      "baseline_char_count" : 1415,
+      "char_count" : 1415,
+      "exact_text_match_v0" : true,
+      "fixture" : "scanned_full",
+      "img_median_ms" : 0.02,
+      "raster_median_ms" : 10.33,
+      "total_median_ms" : 178.06999999999999,
+      "variant" : "v4_cvpixelbuffer_gray8",
+      "vision_median_ms" : 167.77000000000001
+    },
+    {
+      "baseline_char_count" : 1415,
+      "char_count" : 1415,
+      "exact_text_match_v0" : false,
+      "fixture" : "scanned_full",
+      "img_median_ms" : 0.029999999999999999,
+      "raster_median_ms" : 3.8599999999999999,
+      "total_median_ms" : 157.94,
+      "variant" : "v5_cgpdf_zerocopy",
+      "vision_median_ms" : 153.80000000000001
+    }
+  ],
+  "rounds" : 5
+}

@@ -5,10 +5,10 @@
 - [x] **1.2** Create `PHASE3_HANDOFF.md` (<2,000 words) and `PHASE3_TASKS.md`.
 - [x] **1.3** Create 17 Phase III skills in `.agents/skills/`.
 - [x] **1.4** Snapshot host environment (`environment_baseline.json`), run `swift test` (58/58), reproduce Extreme II Profiles A–E, 5-epoch endurance, and native microbench.
-- [ ] **2.1** Apple Silicon ISA portability & macOS 26+ static compatibility audit (`otool -tV` disassembly scan, `-mcpu=apple-m1` vs `-mtune=apple-m2` vs `-mcpu=apple-m2` A/B, `LC_BUILD_VERSION`, private symbol audit).
-- [ ] **2.2** Deep PDFKit, IOSurface, and Mach-port investigation (`PDFView.go` vs `PDFDestination` vs `CGRect` vs `NSScrollView`, `leaks --referenceTree`/`heap`, `PDFPageLayerTile` plateau vs unbounded growth, public purge mechanisms).
-- [ ] **2.3** Hybrid renderer A–E feasibility prototypes (A: PDFKit Opt, B: CoreGraphics, C: Metal `MTLTexture`, D: Virtualized prefetch/cancellation, E: Helper isolation cost sweep).
-- [ ] **2.4** OCR pipeline breakdown (`CGContext`/`makeImage`/`CVPixelBuffer`/scale) & idle CPU/wakeups probe (`top`, `sample`, polling audit).
+- [x] **2.1** Apple Silicon ISA portability & macOS 26+ static compatibility audit (`otool -tV` disassembly scan, `-mcpu=apple-m1` vs `-mtune=apple-m2` vs `-mcpu=apple-m2` A/B, `LC_BUILD_VERSION`, private symbol audit).
+- [x] **2.2** Deep PDFKit, IOSurface, and Mach-port investigation (`PDFView.go` vs `PDFDestination` vs `CGRect` vs `NSScrollView`, `leaks --referenceTree`/`heap`, `PDFPageLayerTile` plateau vs unbounded growth, public purge mechanisms).
+- [x] **2.3** Hybrid renderer A–E feasibility prototypes (A: PDFKit Opt, B: CoreGraphics, C: Metal `MTLTexture`, D: Virtualized prefetch/cancellation, E: Helper isolation cost sweep).
+- [x] **2.4** OCR pipeline breakdown (`CGContext`/`makeImage`/`CVPixelBuffer`/scale) & idle CPU/wakeups probe (`top`, `sample`, polling audit).
 - [ ] **6.x** Security audit (ASan, UBSan, TSan, Clang Static Analyzer, coverage-guided/50k+ fuzzing, path/symlink/TOCTOU/helper IPC/corruption/entitlements).
 
 ## P1 — Core Architecture, Memory, Fluidity, Energy, Thermal & Endurance

@@ -1,0 +1,89 @@
+Process:         rootcause [13844]
+Path:            /private/tmp/*/rootcause
+Load Address:    0x104b84000
+Identifier:      rootcause
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  bash [13843]
+Target Type:     corpse
+
+Date/Time:       2026-12-15 3:57:01.259 PM +0100
+Launch Time:     2026-12-15 3:56:57.770 PM +0100
+OS Version:      macOS 27.0 (26A428)
+Report Version:  7
+Analysis Tool:   /usr/bin/vmmap
+
+Physical footprint:         218.1M
+Physical footprint (peak):  218.3M
+Idle exit:                  untracked
+----
+
+ReadOnly portion of Libraries: Total=2.3G resident=162.5M(7%) swapped_out_or_unallocated=2.1G(93%)
+Writable regions: Total=329.8M written=13.0M(4%) resident=153.6M(47%) swapped_out=49.0M(15%) unallocated=127.2M(39%)
+
+                                VIRTUAL RESIDENT    DIRTY  SWAPPED VOLATILE   NONVOL    EMPTY   REGION 
+REGION TYPE                        SIZE     SIZE     SIZE     SIZE     SIZE     SIZE     SIZE    COUNT (non-coalesced) 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+Accelerate Framework               128K     128K      16K     112K       0K     128K       0K        1 
+Activity Tracing                   256K      32K      32K       0K       0K      32K       0K        1 
+CG Image                          19.6M    10.3M    10.3M    9488K       0K       0K       0K      345 
+ColorSync                           16K      16K      16K       0K       0K       0K       0K        1 
+CoreAnimation                     27.7M    9040K    8496K    5072K       0K    3600K    14.3M     1552 
+CoreGraphics                        48K      48K      48K       0K       0K       0K       0K        3 
+CoreUI Image Data                  272K       0K       0K     272K       0K       0K       0K        2 
+Deferred Reclaim                  64.0M      16K      16K       0K       0K       0K       0K        1 
+Foundation                          16K      16K      16K       0K       0K       0K       0K        1 
+Guard                            385.0G       0K       0K       0K       0K       0K       0K        1 
+IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2 
+IOAccelerator (graphics)          6032K     784K       0K     784K       0K     784K    5248K       47 
+IOKit                              128K      64K      64K       0K       0K      16K       0K        8 
+IOSurface                         11.3M    11.2M    3040K    8432K       0K    11.2M       0K       12 
+Malloc                            1024K     192K     192K      32K       0K       0K       0K        1         see MALLOC ZONE table below
+Malloc Guard Page                   32K       0K       0K       0K       0K       0K       0K        2         see MALLOC ZONE table below
+Malloc Metadata                    544K     352K     352K     192K       0K       0K       0K        6         see MALLOC ZONE table below
+Malloc Metadata metadata          1680K     944K     944K      32K       0K       0K       0K        3         see MALLOC ZONE table below
+Malloc Nano metadata                32K      32K      32K       0K       0K       0K       0K        1         see MALLOC ZONE table below
+Malloc Small                     179.7M   123.1M   123.1M    36.1M       0K       0K       0K      476         see MALLOC ZONE table below
+Malloc Small (empty)              20.3M    2224K    2224K    1664K       0K       0K       0K        7         see MALLOC ZONE table below
+Malloc Tiny                       4096K     352K     352K      16K       0K       0K       0K        1         see MALLOC ZONE table below
+OS Alloc Once                       32K      16K      16K       0K       0K       0K       0K        1 
+Stack                             14.4M     512K     512K     128K       0K       0K       0K       13 
+Stack (reserved)                   544K       0K       0K       0K       0K       0K       0K        1         reserved VM address space (unallocated)
+Stack Guard                       56.2M       0K       0K       0K       0K       0K       0K       14 
+Untagged                            16K      16K      16K       0K       0K       0K       0K        1 
+__AUTH                            3840K     616K      32K     473K       0K       0K       0K      364 
+__AUTH_CONST                      58.3M    14.8M       0K       0K       0K       0K       0K      601 
+__CTF                               824      824       0K       0K       0K       0K       0K        1 
+__DATA                            20.5M    1844K      48K    1803K       0K       0K       0K      605 
+__DATA_CONST                      28.3M    8091K      16K       0K       0K       0K       0K      603 
+__DATA_DIRTY                      4381K     299K     123K    1764K       0K       0K       0K      536 
+__FONT_DATA                        2352     2352       0K       0K       0K       0K       0K        1 
+__LINKEDIT                         1.6G    7856K       0K       0K       0K       0K       0K        3 
+__OBJC_RO                        118.0M    23.6M       0K       0K       0K       0K       0K        1 
+__OBJC_RW                         2735K    1104K       0K      47K       0K       0K       0K        1 
+__TEXT                           755.9M   154.8M       0K       0K       0K       0K       0K      679 
+__TPRO_CONST                       132K      20K      16K      32K       0K       0K       0K        4 
+mapped file                      404.5M    23.7M       0K       0K       0K       0K       0K       34 
+owned unmapped                    4224K      16K      16K     112K       0K       0K       0K       34 
+owned unmapped (graphics)         1040K      80K      80K     960K       0K       0K       0K       21 
+owned unmapped (neural)              0K    11.1M       0K       0K       0K       0K       0K        1 
+page table in kernel               769K     769K     769K       0K       0K       0K       0K        1 
+shared memory                     1424K     288K     288K       0K       0K       0K       0K       17 
+unused but dirty shlib __DATA     8415K    2261K      69K     586K       0K       0K       0K      378 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+TOTAL                            388.3G   409.9M   150.9M    67.3M       0K    15.7M    19.5M     6389 
+TOTAL, minus reserved VM space   388.3G   409.9M   150.9M    67.3M       0K    15.7M    19.5M     6389 
+
+                                          VIRTUAL   RESIDENT      DIRTY    SWAPPED ALLOCATION      BYTES DIRTY+SWAP          REGION
+MALLOC ZONE                                  SIZE       SIZE       SIZE       SIZE      COUNT  ALLOCATED  FRAG SIZE  % FRAG   COUNT
+===========                               =======  =========  =========  =========  =========  =========  =========  ======  ======
+DefaultMallocZone_0x105104000              201.4M     123.3M     123.3M      37.0M    1354496     141.4M      18.9M     12%     270
+QuartzCore_0x1051d4000                      3936K      3008K      3008K       704K      38674      3046K       666K     18%     195
+AttributeGraph_0x7948d6c9a0                 1024K       192K       192K        32K       5395       185K        39K     18%       1
+AttributeGraph graph data_0x10cc38000        256K       224K       224K        32K        155        40K       216K     85%      14
+objc-class_rw_t_0x1051ac000                  160K       144K       144K        16K       4166        98K        62K     39%       9
+DefaultPurgeableMallocZone_0x117818000         0K         0K         0K         0K          0         0K         0K      0%       0
+===========                               =======  =========  =========  =========  =========  =========  =========  ======  ======
+TOTAL                                      206.7M     126.8M     126.8M      37.8M    1402886     144.7M      19.9M     13%     489
+

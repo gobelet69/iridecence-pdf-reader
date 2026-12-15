@@ -1,0 +1,16 @@
+{
+  "Iridescence": {
+    "total_disasm_lines": 213522,
+    "post_m1_strict_count": 0,
+    "post_m1_strict_samples": [],
+    "arm85_watch_count": 0,
+    "arm85_watch_samples": []
+  },
+  "IridescenceIndexer": {
+    "total_disasm_lines": 10422,
+    "post_m1_strict_count": 0,
+    "post_m1_strict_samples": [],
+    "arm85_watch_count": 0,
+    "arm85_watch_samples": []
+  }
+}

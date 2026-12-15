@@ -1,0 +1,165 @@
+{
+  "liveness_after_close" : {
+    "weakDoc_alive" : true,
+    "weakView_alive" : true
+  },
+  "navigation_variants_25_jumps" : [
+    {
+      "final_page_idx" : 75,
+      "layers_after" : 92,
+      "p50_ms" : 3.1600000000000001,
+      "p95_ms" : 4.4100000000000001,
+      "phys_delta_mb" : 65.659999999999997,
+      "port_delta" : 44,
+      "thread_delta" : 2,
+      "variant" : "go_page"
+    },
+    {
+      "final_page_idx" : 75,
+      "layers_after" : 92,
+      "p50_ms" : 2.04,
+      "p95_ms" : 3.2999999999999998,
+      "phys_delta_mb" : 6.2699999999999996,
+      "port_delta" : -6,
+      "thread_delta" : 0,
+      "variant" : "go_destination"
+    },
+    {
+      "final_page_idx" : 75,
+      "layers_after" : 92,
+      "p50_ms" : 2.4399999999999999,
+      "p95_ms" : 4.3799999999999999,
+      "phys_delta_mb" : 13.83,
+      "port_delta" : -7,
+      "thread_delta" : 0,
+      "variant" : "go_rect"
+    },
+    {
+      "final_page_idx" : 0,
+      "layers_after" : 72,
+      "p50_ms" : 6.1100000000000003,
+      "p95_ms" : 6.5,
+      "phys_delta_mb" : 3.23,
+      "port_delta" : -15,
+      "thread_delta" : 0,
+      "variant" : "direct_scrollview"
+    }
+  ],
+  "plateau_10_epochs_same_pdfview" : [
+    {
+      "comp_mb" : 4.8600000000000003,
+      "epoch" : 0,
+      "layers" : 1,
+      "phys_mb" : 291.75,
+      "ports" : 335,
+      "res_mb" : 104.66,
+      "threads" : 24
+    },
+    {
+      "comp_mb" : 10.94,
+      "epoch" : 1,
+      "layers" : 46,
+      "phys_mb" : 344.83999999999997,
+      "ports" : 344,
+      "res_mb" : 106.39,
+      "threads" : 28
+    },
+    {
+      "comp_mb" : 22.559999999999999,
+      "epoch" : 2,
+      "layers" : 46,
+      "phys_mb" : 298.92000000000002,
+      "ports" : 344,
+      "res_mb" : 103.2,
+      "threads" : 30
+    },
+    {
+      "comp_mb" : 32.479999999999997,
+      "epoch" : 3,
+      "layers" : 46,
+      "phys_mb" : 316.94999999999999,
+      "ports" : 343,
+      "res_mb" : 99.140000000000001,
+      "threads" : 30
+    },
+    {
+      "comp_mb" : 42.799999999999997,
+      "epoch" : 4,
+      "layers" : 46,
+      "phys_mb" : 287.75,
+      "ports" : 346,
+      "res_mb" : 97.379999999999995,
+      "threads" : 32
+    },
+    {
+      "comp_mb" : 42.609999999999999,
+      "epoch" : 5,
+      "layers" : 46,
+      "phys_mb" : 335.17000000000002,
+      "ports" : 353,
+      "res_mb" : 103.66,
+      "threads" : 34
+    },
+    {
+      "comp_mb" : 42.590000000000003,
+      "epoch" : 6,
+      "layers" : 46,
+      "phys_mb" : 310.01999999999998,
+      "ports" : 358,
+      "res_mb" : 111.88,
+      "threads" : 37
+    },
+    {
+      "comp_mb" : 42.579999999999998,
+      "epoch" : 7,
+      "layers" : 46,
+      "phys_mb" : 349.32999999999998,
+      "ports" : 362,
+      "res_mb" : 118.19,
+      "threads" : 38
+    },
+    {
+      "comp_mb" : 42.549999999999997,
+      "epoch" : 8,
+      "layers" : 46,
+      "phys_mb" : 324.16000000000003,
+      "ports" : 367,
+      "res_mb" : 126.63,
+      "threads" : 39
+    },
+    {
+      "comp_mb" : 42.469999999999999,
+      "epoch" : 9,
+      "layers" : 46,
+      "phys_mb" : 367.77999999999997,
+      "ports" : 377,
+      "res_mb" : 133.11000000000001,
+      "threads" : 44
+    },
+    {
+      "comp_mb" : 60.939999999999998,
+      "epoch" : 10,
+      "layers" : 46,
+      "phys_mb" : 338.94999999999999,
+      "ports" : 383,
+      "res_mb" : 122.7,
+      "threads" : 44
+    }
+  ],
+  "public_purge_tests" : {
+    "after_detach_reattach_phys_mb" : 310.38,
+    "after_displayMode_phys_mb" : 310.38,
+    "after_isHidden_phys_mb" : 310.38,
+    "after_replace_pdfview_phys_mb" : 310.38999999999999,
+    "before_phys_mb" : 310.38,
+    "ports_after_replace" : 387,
+    "ports_before" : 386
+  },
+  "vmmap_after_10_epochs" : {
+    "CoreAnimation" : "CoreAnimation                      112K      32K      32K      80K       0K       0K       0K        7",
+    "IOKit" : "IOKit                              128K      64K      64K       0K       0K      16K       0K        8",
+    "IOSurface" : "IOSurface                        209.6M   209.2M    7024K   202.4M       0K   209.2M       0K       67",
+    "TOTAL" : "TOTAL                             121.2M      64.4M      64.4M      24.1M     419597      70.0M      18.5M     21%     374",
+    "TOTAL, minus reserved VM" : "TOTAL, minus reserved VM space   388.3G   520.9M    99.8M   231.1M       0K   221.8M    7104K     4584"
+  }
+}

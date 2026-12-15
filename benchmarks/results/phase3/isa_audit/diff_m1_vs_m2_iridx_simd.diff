@@ -1,0 +1,8 @@
+--- /tmp/p3-isa-cmp.9v2PBo/m1/iridx_simd.dis	2026-12-15 15:45:36
++++ /tmp/p3-isa-cmp.9v2PBo/m2/iridx_simd.dis	2026-12-15 15:45:38
+@@ -1,4 +1,4 @@
+-/tmp/p3-isa-cmp.9v2PBo/m1/iridx_simd.o:
++/tmp/p3-isa-cmp.9v2PBo/m2/iridx_simd.o:
+ (__TEXT,__text) section
+ _ir_is_ascii:
+ 0000000000000000	mov	w8, #0x1

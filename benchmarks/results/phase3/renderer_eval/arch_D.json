@@ -1,0 +1,10 @@
+{
+  "arch" : "D",
+  "cancelled_cpu_s" : 0.17399999999999999,
+  "cancelled_renders" : 87,
+  "cancelled_skipped" : 32,
+  "cancelled_wall_ms" : 142.97999999999999,
+  "uncancelled_cpu_s" : 0.23400000000000001,
+  "uncancelled_renders" : 119,
+  "uncancelled_wall_ms" : 140.84999999999999
+}

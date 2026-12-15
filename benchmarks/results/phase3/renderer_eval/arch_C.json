@@ -1,0 +1,12 @@
+{
+  "arch" : "C",
+  "cpu_delta_s" : 0.067000000000000004,
+  "fullpage_50_metal_p50_ms" : 1.5600000000000001,
+  "fullpage_50_metal_p95_ms" : 2.3500000000000001,
+  "gpu_name" : "Apple M2",
+  "has_unified_memory" : true,
+  "peak_mb" : 32.719999999999999,
+  "phys_end_mb" : 32.719999999999999,
+  "phys_start_mb" : 6.6100000000000003,
+  "port_delta" : 24
+}

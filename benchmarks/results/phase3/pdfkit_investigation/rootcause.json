@@ -1,0 +1,19 @@
+[
+  {"dPhys_e1_to_eLast_mb":260.02999999999997,"dPorts_e1_to_eLast":57,"e0_phys_mb":28.41,"e1_phys_mb":132.86000000000001,"e1_ports":262,"e1_threads":18,"eLast_phys_mb":392.88999999999999,"eLast_ports":319,"eLast_threads":33,"epochs":5,"last_page_idx":-1,"mode":"baseline_appdelegate"}
+,
+  {"dPhys_e1_to_eLast_mb":393.57999999999998,"dPorts_e1_to_eLast":41,"e0_phys_mb":29.170000000000002,"e1_phys_mb":156.13,"e1_ports":263,"e1_threads":19,"eLast_phys_mb":549.70000000000005,"eLast_ports":304,"eLast_threads":33,"epochs":5,"last_page_idx":-1,"mode":"bare_pdfview_same_loop"}
+,
+  {"dPhys_e1_to_eLast_mb":250.44999999999999,"dPorts_e1_to_eLast":61,"e0_phys_mb":28.440000000000001,"e1_phys_mb":141.94999999999999,"e1_ports":268,"e1_threads":17,"eLast_phys_mb":392.41000000000003,"eLast_ports":329,"eLast_threads":32,"epochs":5,"last_page_idx":-1,"mode":"appdelegate_no_autoscales_flip"}
+,
+  {"dPhys_e1_to_eLast_mb":259.51999999999998,"dPorts_e1_to_eLast":61,"e0_phys_mb":28.579999999999998,"e1_phys_mb":128.88,"e1_ports":262,"e1_threads":18,"eLast_phys_mb":388.38999999999999,"eLast_ports":323,"eLast_threads":34,"epochs":5,"last_page_idx":-1,"mode":"appdelegate_no_thumbs"}
+,
+  {"dPhys_e1_to_eLast_mb":380.47000000000003,"dPorts_e1_to_eLast":63,"e0_phys_mb":28.609999999999999,"e1_phys_mb":167.16,"e1_ports":262,"e1_threads":17,"eLast_phys_mb":547.63,"eLast_ports":325,"eLast_threads":33,"epochs":5,"last_page_idx":0,"mode":"appdelegate_scroll_nav"}
+,
+  {"dPhys_e1_to_eLast_mb":100.05,"dPorts_e1_to_eLast":723,"e0_phys_mb":28.579999999999998,"e1_phys_mb":118.05,"e1_ports":424,"e1_threads":14,"eLast_phys_mb":218.09,"eLast_ports":1147,"eLast_threads":14,"epochs":5,"last_page_idx":-1,"mode":"switch_default"}
+,
+  {"dPhys_e1_to_eLast_mb":254.69999999999999,"dPorts_e1_to_eLast":66,"e0_phys_mb":28.390000000000001,"e1_phys_mb":47.159999999999997,"e1_ports":285,"e1_threads":13,"eLast_phys_mb":301.86000000000001,"eLast_ports":351,"eLast_threads":13,"epochs":5,"last_page_idx":-1,"mode":"switch_keep_docs_loaded"}
+,
+  {"dPhys_e1_to_eLast_mb":125.97,"dPorts_e1_to_eLast":2,"e0_phys_mb":28.359999999999999,"e1_phys_mb":107.8,"e1_ports":237,"e1_threads":14,"eLast_phys_mb":233.77000000000001,"eLast_ports":239,"eLast_threads":14,"epochs":5,"last_page_idx":-1,"mode":"switch_no_force_align"}
+,
+  {"dPhys_e1_to_eLast_mb":203.80000000000001,"dPorts_e1_to_eLast":412,"e0_phys_mb":28.699999999999999,"e1_phys_mb":191.41,"e1_ports":452,"e1_threads":20,"eLast_phys_mb":395.19999999999999,"eLast_ports":864,"eLast_threads":37,"epochs":3,"last_page_idx":-1,"mode":"heap_dump"}
+]
