@@ -547,7 +547,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
             } else if node.iCloudStatus == .failed || node.iCloudStatus == .unavailable {
                 iconView.contentTintColor = .systemRed
             } else {
-                iconView.contentTintColor = NSColor.secondaryLabelColor.withAlphaComponent(0.85)
+                iconView.contentTintColor = .labelColor
             }
         }
 
