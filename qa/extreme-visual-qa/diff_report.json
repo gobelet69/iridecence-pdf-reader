@@ -1,0 +1,296 @@
+{
+  "baselineLayoutFailureCount" : 0,
+  "baselinePNGCount" : 31,
+  "comparisons" : [
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "01-home-light.png",
+      "height" : 1200,
+      "mae_0_255" : 0.0077,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : true,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "02-home-dark.png",
+      "height" : 1200,
+      "mae_0_255" : 0,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.1648,
+      "file" : "03-home-populated.png",
+      "height" : 1200,
+      "mae_0_255" : 0.095,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : true,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "04-reader-standalone-light.png",
+      "height" : 1200,
+      "mae_0_255" : 0,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : true,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "05-reader-standalone-dark.png",
+      "height" : 1200,
+      "mae_0_255" : 0,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "06-reader-workspace-light.png",
+      "height" : 1200,
+      "mae_0_255" : 0.0025,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : true,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "07-reader-workspace-dark.png",
+      "height" : 1200,
+      "mae_0_255" : 0,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : true,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "08-sidebar-pages.png",
+      "height" : 1200,
+      "mae_0_255" : 0,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : true,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "09-sidebar-outline.png",
+      "height" : 1200,
+      "mae_0_255" : 0,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : true,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "10-sidebar-search.png",
+      "height" : 1200,
+      "mae_0_255" : 0,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : true,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "11-sidebar-bookmarks.png",
+      "height" : 1200,
+      "mae_0_255" : 0,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : true,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "12-sidebar-annotations.png",
+      "height" : 1200,
+      "mae_0_255" : 0,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : true,
+      "diffPixelsGt5Pct" : 0,
+      "file" : "13-tabs-multi-document.png",
+      "height" : 1200,
+      "mae_0_255" : 0,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 3.0353,
+      "file" : "14-palette-empty.png",
+      "height" : 414,
+      "mae_0_255" : 1.6936,
+      "sameSize" : true,
+      "width" : 1240
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 1.6894,
+      "file" : "15-palette-search-results.png",
+      "height" : 254,
+      "mae_0_255" : 0.7991,
+      "sameSize" : true,
+      "width" : 1240
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.0196,
+      "file" : "16-palette-command-mode.png",
+      "height" : 814,
+      "mae_0_255" : 0.0195,
+      "sameSize" : true,
+      "width" : 1240
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.0216,
+      "file" : "17-palette-workspace-search.png",
+      "height" : 734,
+      "mae_0_255" : 0.0212,
+      "sameSize" : true,
+      "width" : 1240
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 96.3088,
+      "file" : "18-document-info.png",
+      "height" : 780,
+      "mae_0_255" : 3.4285,
+      "sameSize" : true,
+      "width" : 960
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.9363,
+      "file" : "19-ocr-running-hud.png",
+      "height" : 128,
+      "mae_0_255" : 2.3034,
+      "sameSize" : true,
+      "width" : 640
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 24.0527,
+      "file" : "19b-ocr-result-panel.png",
+      "height" : 840,
+      "mae_0_255" : 1.6143,
+      "sameSize" : true,
+      "width" : 1080
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 96.554,
+      "file" : "20-settings-general.png",
+      "height" : 800,
+      "mae_0_255" : 6.2908,
+      "sameSize" : true,
+      "width" : 1200
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 96.1609,
+      "file" : "20b-settings-reading.png",
+      "height" : 800,
+      "mae_0_255" : 6.2222,
+      "sameSize" : true,
+      "width" : 1200
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 97.4721,
+      "file" : "21-error-panel.png",
+      "height" : 380,
+      "mae_0_255" : 5.1359,
+      "sameSize" : true,
+      "width" : 840
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 19.7014,
+      "file" : "21b-debug-console.png",
+      "height" : 960,
+      "mae_0_255" : 1.454,
+      "sameSize" : true,
+      "width" : 1440
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.0107,
+      "file" : "22-fullscreen-presentation-return.png",
+      "height" : 1200,
+      "mae_0_255" : 0.004,
+      "sameSize" : true,
+      "width" : 1800
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.1544,
+      "file" : "layout-1024-dark.png",
+      "height" : 1200,
+      "mae_0_255" : 0.0443,
+      "sameSize" : true,
+      "width" : 2048
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.1544,
+      "file" : "layout-1024-light.png",
+      "height" : 1200,
+      "mae_0_255" : 0.0445,
+      "sameSize" : true,
+      "width" : 2048
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.1317,
+      "file" : "layout-1200-dark.png",
+      "height" : 1200,
+      "mae_0_255" : 0.0492,
+      "sameSize" : true,
+      "width" : 2400
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.4359,
+      "file" : "layout-1200-light.png",
+      "height" : 1200,
+      "mae_0_255" : 0.0525,
+      "sameSize" : true,
+      "width" : 2400
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.1976,
+      "file" : "layout-800-dark.png",
+      "height" : 1200,
+      "mae_0_255" : 0.0823,
+      "sameSize" : true,
+      "width" : 1600
+    },
+    {
+      "byteIdentical" : false,
+      "diffPixelsGt5Pct" : 0.1976,
+      "file" : "layout-800-light.png",
+      "height" : 1200,
+      "mae_0_255" : 0.057,
+      "sameSize" : true,
+      "width" : 1600
+    }
+  ],
+  "extraInExtreme" : [
+
+  ],
+  "extremeLayoutFailureCount" : 0,
+  "extremePNGCount" : 31,
+  "identicalCount" : 10,
+  "maxDiffPctGt5" : 97.4721,
+  "maxMAE" : 6.2908,
+  "missingInExtreme" : [
+
+  ]
+}
