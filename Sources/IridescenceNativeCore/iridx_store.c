@@ -53,14 +53,24 @@ static inline const uint8_t *ir_resolve_ptr(const IrNativeIndex *idx, uint64_t t
     return idx->slab + off;
 }
 
-static bool ir_valid_utf8(const uint8_t *s, size_t len) {
-    if (len == 0) return true;
+static bool ir_valid_utf8(const uint8_t *s, size_t len, bool *out_is_ascii) {
+    if (len == 0) {
+        if (out_is_ascii) *out_is_ascii = true;
+        return true;
+    }
     // Fast-path: if purely ASCII, single ARM64/NEON SIMD pass validates UTF-8 in full!
 #if defined(__aarch64__)
-    if (ir_is_ascii_arm64(s, len)) return true;
+    if (ir_is_ascii_arm64(s, len)) {
+        if (out_is_ascii) *out_is_ascii = true;
+        return true;
+    }
 #else
-    if (ir_is_ascii(s, len)) return true;
+    if (ir_is_ascii(s, len)) {
+        if (out_is_ascii) *out_is_ascii = true;
+        return true;
+    }
 #endif
+    if (out_is_ascii) *out_is_ascii = false;
 
     size_t i = 0;
     while (i < len) {
@@ -219,6 +229,7 @@ int32_t ir_index_add_doc(
     size_t slab_need = (size_t)clamped_path_len + 1;
     for (uint32_t p = 0; p < clamped_pages; p++) {
         uint32_t plen = (page_lens && page_lens[p] > IR_MAX_PAGE_TEXT_LEN) ? IR_MAX_PAGE_TEXT_LEN : (page_lens ? page_lens[p] : 0);
+        if (plen > 0 && (!page_ptrs || !page_ptrs[p])) return -1;
         if (__builtin_add_overflow(slab_need, (size_t)plen, &slab_need)) return -1;
     }
 
@@ -296,7 +307,7 @@ static int ir_index_parse_iridx1_internal(IrNativeIndex *idx, const uint8_t *blo
         if (path_len > IR_MAX_PATH_LEN || path_len > blob_len - off) return -1;
         size_t blob_path_off = off;
         const uint8_t *path_ptr = blob + blob_path_off;
-        if (!ir_valid_utf8(path_ptr, path_len)) return -1;
+        if (!ir_valid_utf8(path_ptr, path_len, NULL)) return -1;
         off += path_len;
 
         if (20 > blob_len - off) return -1;
@@ -326,7 +337,8 @@ static int ir_index_parse_iridx1_internal(IrNativeIndex *idx, const uint8_t *blo
             if (tlen > IR_MAX_PAGE_TEXT_LEN || tlen > blob_len - off) return -1;
             size_t blob_text_off = off;
             const uint8_t *tptr = blob + blob_text_off;
-            if (!ir_valid_utf8(tptr, tlen)) return -1;
+            bool is_ascii = false;
+            if (!ir_valid_utf8(tptr, tlen, &is_ascii)) return -1;
             off += tlen;
 
             uint64_t stored_text_off = 0;
@@ -341,8 +353,10 @@ static int ir_index_parse_iridx1_internal(IrNativeIndex *idx, const uint8_t *blo
                 scan_ptr = idx->slab + stored_text_off;
             }
 
-            bool is_ascii = false;
-            IrBloom256 b256 = ir_neon_ascii_bloom256(scan_ptr, tlen, &is_ascii);
+            IrBloom256 b256 = {{0, 0, 0, 0}};
+            if (is_ascii) {
+                b256 = ir_neon_ascii_bloom256(scan_ptr, tlen, &is_ascii);
+            }
 
             IrPageDesc desc;
             memset(&desc, 0, sizeof(desc));

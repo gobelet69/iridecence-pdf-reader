@@ -109,7 +109,6 @@ static inline bool ir_is_pdf_or_placeholder(const char *name, size_t len) {
 }
 
 typedef struct {
-    char    *raw_name;
     char    *logical_lower;
     char    *full_path;
     uint32_t path_len;
@@ -170,6 +169,8 @@ typedef struct {
     int                  max_depth;
     IrDirSet             visited;
     IrScanVec            vec;
+    uint8_t             *attr_buf;
+    size_t               attr_buf_size;
     const volatile uint8_t *cancel_flag;
 } IrScanCtx;
 
@@ -199,12 +200,11 @@ static void ir_walk_dir(IrScanCtx *ctx, const char *dir_path, int depth) {
     al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE | ATTR_CMN_MODTIME;
     al.fileattr = ATTR_FILE_DATALENGTH;
 
-    uint8_t attr_buf[32768];
-    bool bulk_supported = true;
+    bool bulk_supported = (ctx->attr_buf != NULL && ctx->attr_buf_size > 0);
 
-    while (1) {
+    while (bulk_supported) {
         if (ctx->cancel_flag && *ctx->cancel_flag) break;
-        int ret = getattrlistbulk(dfd, &al, attr_buf, sizeof(attr_buf), 0);
+        int ret = getattrlistbulk(dfd, &al, ctx->attr_buf, ctx->attr_buf_size, 0);
         if (ret < 0) {
             if (errno == ENOTSUP || errno == EINVAL) {
                 bulk_supported = false;
@@ -213,7 +213,7 @@ static void ir_walk_dir(IrScanCtx *ctx, const char *dir_path, int depth) {
         }
         if (ret == 0) break;
 
-        uint8_t *ptr = attr_buf;
+        uint8_t *ptr = ctx->attr_buf;
         for (int e = 0; e < ret; e++) {
             uint32_t entry_len = *(const uint32_t *)ptr;
             if (entry_len == 0) break;
@@ -308,16 +308,13 @@ static void ir_walk_dir(IrScanCtx *ctx, const char *dir_path, int depth) {
                     file_cap = ncap;
                 }
                 IrLocalFile lf;
-                lf.raw_name = strdup(name);
                 lf.logical_lower = is_ph ? ir_dup_lower(name + 1, nlen - 8) : ir_dup_lower(name, nlen);
                 lf.full_path = full;
                 lf.path_len = (uint32_t)full_len;
                 lf.mtime = (uint64_t)(int64_t)mtime_ts.tv_sec;
                 lf.file_size = data_len > 0 ? (uint64_t)data_len : 0;
                 lf.is_placeholder = is_ph ? 1 : 0;
-                if (!lf.raw_name || !lf.logical_lower) {
-                    free(lf.raw_name);
-                    free(lf.logical_lower);
+                if (!lf.logical_lower) {
                     free(lf.full_path);
                     continue;
                 }
@@ -386,13 +383,16 @@ static void ir_walk_dir(IrScanCtx *ctx, const char *dir_path, int depth) {
                         file_cap = ncap;
                     }
                     IrLocalFile lf;
-                    lf.raw_name = strdup(name);
                     lf.logical_lower = is_ph ? ir_dup_lower(name + 1, nlen - 8) : ir_dup_lower(name, nlen);
                     lf.full_path = full;
                     lf.path_len = (uint32_t)full_len;
                     lf.mtime = (uint64_t)(int64_t)st.st_mtimespec.tv_sec;
                     lf.file_size = st.st_size > 0 ? (uint64_t)st.st_size : 0;
                     lf.is_placeholder = is_ph ? 1 : 0;
+                    if (!lf.logical_lower) {
+                        free(lf.full_path);
+                        continue;
+                    }
                     files[file_count++] = lf;
                 }
             }
@@ -419,7 +419,6 @@ static void ir_walk_dir(IrScanCtx *ctx, const char *dir_path, int depth) {
     }
 
     for (size_t i = 0; i < file_count; i++) {
-        free(files[i].raw_name);
         free(files[i].logical_lower);
         free(files[i].full_path);
     }
@@ -461,7 +460,14 @@ int ir_fs_scan_pdfs(
         return -1;
     }
 
+    ctx.attr_buf_size = 32768;
+    ctx.attr_buf = (uint8_t *)malloc(ctx.attr_buf_size);
+    if (!ctx.attr_buf) {
+        ctx.attr_buf_size = 0;
+    }
+
     ir_walk_dir(&ctx, root_path, 0);
+    free(ctx.attr_buf);
     ir_dir_set_free(&ctx.visited);
 
     out_result->items = ctx.vec.items;
