@@ -20,6 +20,9 @@ let package = Package(
             targets: ["IridescenceIndexer"]
         )
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0")
+    ],
     targets: [
         .target(
             name: "IridescenceNativeCore",
@@ -31,7 +34,10 @@ let package = Package(
         ),
         .target(
             name: "IridescenceCore",
-            dependencies: ["IridescenceNativeCore"],
+            dependencies: [
+                "IridescenceNativeCore",
+                .product(name: "Sparkle", package: "Sparkle")
+            ],
             path: "Sources/IridescenceCore",
             linkerSettings: [
                 .linkedFramework("AppKit"),

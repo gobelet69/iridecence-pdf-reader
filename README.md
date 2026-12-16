@@ -6,7 +6,11 @@ A macOS PDF reader for working through a folder of documents. Open a workspace, 
 
 ## Install
 
-The DMG requires macOS 14 or later and an Apple Silicon Mac. Open it and drag the app into Applications. The release page also includes SHA-256 checksums. The current build is signed ad hoc and has no Apple notarization.
+The DMG requires macOS 26 or later and an Apple Silicon Mac. Open it and drag the app into Applications. The release page also includes SHA-256 checksums. Current builds are signed ad hoc without Apple notarization.
+
+## Software Updates
+
+Built-in updates use Sparkle 2 with Ed25519-signed archives and an optional pre-release channel (`Settings → Updates` or `Iridescence PDF Reader → Check for Updates…`). Installations prior to the first Sparkle-enabled release must install an updater-enabled version manually once. See [the software updates guide](docs/SOFTWARE_UPDATES.md) for key setup, GitHub Actions configuration, and local testing commands.
 
 ## Build from source
 

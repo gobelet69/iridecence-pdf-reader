@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.6.2] - 2026-12-16
+
+- Fixed the **Receive pre-release updates** toggle in Settings → Updates being immediately reset by synchronous state sync when toggled.
+
+## [2.6.1] - 2026-12-16
+
+- Verification release for live Sparkle 2 updates and differential `.delta` delivery from `v2.6.0`.
+
+## [2.6.0] - 2026-12-16
+
+- Added native macOS software updates using Sparkle 2 (`2.11.0`) with Ed25519 signature verification and differential `.delta` updates.
+- Added **Check for Updates…** in the application menu (`Iridescence PDF Reader → Check for Updates…`) and a native **Updates** tab in **Settings**.
+- Added opt-in **Pre-release** update channel alongside the default **Stable** channel (`allowedChannels` + `resetUpdateCycle`), preserving installed pre-releases without automatic downgrades.
+- Added automated GitHub Releases + GitHub Pages `appcast.xml` release workflow and an isolated local `UpdateTesting` test suite.
+
 ## [2.5.0] - 2026-12-14
 
 - Index the active workspace, store a separate cache for each folder and stop stale indexing work when switching.

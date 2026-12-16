@@ -40,6 +40,8 @@
 		A10000310000000000000001 /* HardwareCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000310000000000000001 /* HardwareCapabilities.swift */; };
 		A10000320000000000000001 /* AdaptiveResourcePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000320000000000000001 /* AdaptiveResourcePolicy.swift */; };
 		A10000330000000000000001 /* PerformanceSignposts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000330000000000000001 /* PerformanceSignposts.swift */; };
+		A10000340000000000000001 /* SoftwareUpdateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000340000000000000001 /* SoftwareUpdateManager.swift */; };
+		B10000010000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = B20000010000000000000001 /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -76,6 +78,7 @@
 		A20000310000000000000001 /* HardwareCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardwareCapabilities.swift; sourceTree = "<group>"; };
 		A20000320000000000000001 /* AdaptiveResourcePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveResourcePolicy.swift; sourceTree = "<group>"; };
 		A20000330000000000000001 /* PerformanceSignposts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformanceSignposts.swift; sourceTree = "<group>"; };
+		A20000340000000000000001 /* SoftwareUpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoftwareUpdateManager.swift; sourceTree = "<group>"; };
 		A30000010000000000000001 /* Iridescence */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = Iridescence; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -84,6 +87,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B10000010000000000000001 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -139,6 +143,7 @@
 				A20000310000000000000001 /* HardwareCapabilities.swift */,
 				A20000320000000000000001 /* AdaptiveResourcePolicy.swift */,
 				A20000330000000000000001 /* PerformanceSignposts.swift */,
+				A20000340000000000000001 /* SoftwareUpdateManager.swift */,
 			);
 			path = IridescenceCore;
 			sourceTree = "<group>";
@@ -185,6 +190,9 @@
 			dependencies = (
 			);
 			name = Iridescence;
+			packageProductDependencies = (
+				B20000010000000000000001 /* Sparkle */,
+			);
 			productName = Iridescence;
 			productReference = A30000010000000000000001 /* Iridescence */;
 			productType = "com.apple.product-type.tool";
@@ -207,6 +215,9 @@
 				en,
 			);
 			mainGroup = A50000010000000000000001;
+			packageReferences = (
+				B30000010000000000000001 /* XCRemoteSwiftPackageReference "Sparkle" */,
+			);
 			productRefGroup = A50000050000000000000001 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -254,6 +265,7 @@
 				A10000310000000000000001 /* HardwareCapabilities.swift in Sources */,
 				A10000320000000000000001 /* AdaptiveResourcePolicy.swift in Sources */,
 				A10000330000000000000001 /* PerformanceSignposts.swift in Sources */,
+				A10000340000000000000001 /* SoftwareUpdateManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -309,10 +321,40 @@
 			};
 			name = Release;
 		};
+		AA0000050000000000000001 /* UpdateTesting */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/IridescenceNativeCore/include";
+				LLVM_LTO = YES_THIN;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_CFLAGS = "-O3 -mcpu=apple-m1";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = UPDATE_TESTING;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/IridescenceNativeCore/include";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = UpdateTesting;
+		};
 		AA0000030000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 6.0;
 			};
@@ -322,10 +364,27 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
+		};
+		AA0000060000000000000001 /* UpdateTesting */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 6.0;
+			};
+			name = UpdateTesting;
 		};
 /* End XCBuildConfiguration section */
 
@@ -334,6 +393,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AA0000010000000000000001 /* Debug */,
+				AA0000050000000000000001 /* UpdateTesting */,
 				AA0000020000000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -343,12 +403,32 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AA0000030000000000000001 /* Debug */,
+				AA0000060000000000000001 /* UpdateTesting */,
 				AA0000040000000000000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		B30000010000000000000001 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.11.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B20000010000000000000001 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B30000010000000000000001 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A90000010000000000000001 /* Project object */;
 }
