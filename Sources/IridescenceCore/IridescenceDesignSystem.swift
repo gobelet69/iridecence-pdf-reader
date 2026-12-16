@@ -99,6 +99,18 @@ public enum ReaderAppearance {
         NSColor.labelColor.withAlphaComponent(0.06).setFill()
         NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
     }
+
+    @MainActor
+    private static var templateSymbolCache: [String: NSImage] = [:]
+
+    @MainActor
+    static func cachedTemplateSymbol(_ name: String) -> NSImage? {
+        if let cached = templateSymbolCache[name] { return cached }
+        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        img.isTemplate = true
+        templateSymbolCache[name] = img
+        return img
+    }
 }
 
 @MainActor

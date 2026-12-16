@@ -567,11 +567,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
             if let idx = nativeIndex {
                 ir_index_clear(idx)
             }
-            nativeEntries.removeAll(keepingCapacity: false)
-            sortedNativeCache.removeAll(keepingCapacity: false)
-            sortedDocIndicesCache.removeAll(keepingCapacity: false)
-            entriesByDocIdx.removeAll(keepingCapacity: false)
-            unreferencedNativeDocs = 0
+            resetNativeCachesLocked()
             #else
             let hadData = !entries.isEmpty
             entries.removeAll(keepingCapacity: false)
@@ -999,18 +995,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
 
     public func saveToDisk(url: URL = WorkspaceIndex.defaultCacheURL()) {
         #if canImport(IridescenceNativeCore)
-        let data: Data? = lock.withLock {
-            guard let idx = nativeIndex else { return nil }
-            rebuildSortedNativeIfNeededLocked()
-            let docIndices = sortedDocIndicesCache
-            var outBuf: UnsafeMutablePointer<UInt8>?
-            var outLen: Int = 0
-            let rc = docIndices.withUnsafeBufferPointer { arr in
-                ir_index_serialize_subset_iridx1(idx, arr.baseAddress, UInt32(arr.count), &outBuf, &outLen)
-            }
-            guard rc == 0, let buf = outBuf else { return nil }
-            return Data(bytesNoCopy: buf, count: outLen, deallocator: .custom { ptr, _ in ir_free(ptr) })
-        }
+        let data: Data? = lock.withLock { serializeNativeSubsetLocked() }
         if let data {
             try? data.write(to: url, options: .atomic)
         }
@@ -1930,12 +1915,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
             if let old = nativeIndex {
                 ir_index_clear(old)
             }
-            nativeEntries.removeAll(keepingCapacity: false)
-            sortedNativeCache.removeAll(keepingCapacity: false)
-            sortedDocIndicesCache.removeAll(keepingCapacity: false)
-            entriesByDocIdx.removeAll(keepingCapacity: false)
-            unreferencedNativeDocs = 0
-            isSortedDirty = false
+            resetNativeCachesLocked()
             finishInvoked = true
             return cacheURL.path.withCString { cFinal in
                 ir_stream_writer_finish(writer, cFinal)
@@ -1982,10 +1962,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
                 ir_index_destroy(oldIdx)
                 nativeIndex = tmpIdx
                 if replaceExisting {
-                    nativeEntries.removeAll(keepingCapacity: false)
-                    sortedNativeCache.removeAll(keepingCapacity: false)
-                    sortedDocIndicesCache.removeAll(keepingCapacity: false)
-                    entriesByDocIdx.removeAll(keepingCapacity: false)
+                    resetNativeCachesLocked()
                 }
                 unreferencedNativeDocs = Int(totalDocs) - matched.count
                 for m in matched where nativeEntries.count < Self.maxItemCount || nativeEntries[m.resolvedPath] != nil {
@@ -2044,18 +2021,32 @@ public final class WorkspaceIndex: @unchecked Sendable {
         }
     }
 
+    private func resetNativeCachesLocked() {
+        nativeEntries.removeAll(keepingCapacity: false)
+        sortedNativeCache.removeAll(keepingCapacity: false)
+        sortedDocIndicesCache.removeAll(keepingCapacity: false)
+        entriesByDocIdx.removeAll(keepingCapacity: false)
+        unreferencedNativeDocs = 0
+        isSortedDirty = false
+    }
+
+    private func serializeNativeSubsetLocked() -> Data? {
+        guard let idx = nativeIndex else { return nil }
+        rebuildSortedNativeIfNeededLocked()
+        let docIndices = sortedDocIndicesCache
+        var outBuf: UnsafeMutablePointer<UInt8>?
+        var outLen: Int = 0
+        let rc = docIndices.withUnsafeBufferPointer { arr in
+            ir_index_serialize_subset_iridx1(idx, arr.baseAddress, UInt32(arr.count), &outBuf, &outLen)
+        }
+        guard rc == 0, let buf = outBuf else { return nil }
+        return Data(bytesNoCopy: buf, count: outLen, deallocator: .custom { ptr, _ in ir_free(ptr) })
+    }
+
     private func saveNativeWorkspaceCache(at url: URL, generation: UUID) {
         let serialized: Data? = lock.withLock {
-            guard workspaceGeneration == generation, !Task.isCancelled, let idx = nativeIndex else { return nil }
-            rebuildSortedNativeIfNeededLocked()
-            let docIndices = sortedDocIndicesCache
-            var outBuf: UnsafeMutablePointer<UInt8>?
-            var outLen: Int = 0
-            let rc = docIndices.withUnsafeBufferPointer { arr in
-                ir_index_serialize_subset_iridx1(idx, arr.baseAddress, UInt32(arr.count), &outBuf, &outLen)
-            }
-            guard rc == 0, let buf = outBuf else { return nil }
-            return Data(bytesNoCopy: buf, count: outLen, deallocator: .custom { ptr, _ in ir_free(ptr) })
+            guard workspaceGeneration == generation, !Task.isCancelled else { return nil }
+            return serializeNativeSubsetLocked()
         }
         guard let serialized else { return }
         let temporary = url.appendingPathExtension(UUID().uuidString + ".tmp")

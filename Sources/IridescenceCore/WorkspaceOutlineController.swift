@@ -33,15 +33,6 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
     private static let cellLocalID = NSUserInterfaceItemIdentifier("WorkspaceCellLocal")
     private static let cellBadgeID = NSUserInterfaceItemIdentifier("WorkspaceCellBadge")
     private static let cellSpinnerID = NSUserInterfaceItemIdentifier("WorkspaceCellSpinner")
-    private static var symbolCache: [String: NSImage] = [:]
-
-    private static func cachedSymbol(_ name: String) -> NSImage? {
-        if let img = symbolCache[name] { return img }
-        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
-        img.isTemplate = true
-        symbolCache[name] = img
-        return img
-    }
 
     public override init() {
         self.outlineView = NSOutlineView(frame: NSRect(x: 0, y: 0, width: 230, height: 680))
@@ -563,7 +554,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         }
 
         let symbolName = node.isDirectory ? "folder" : "doc.richtext"
-        cell.iconView.image = Self.cachedSymbol(symbolName)
+        cell.iconView.image = ReaderAppearance.cachedTemplateSymbol(symbolName)
         if node.isDirectory || node.iCloudStatus == .cloudOnly {
             cell.iconView.contentTintColor = .secondaryLabelColor
         } else if node.iCloudStatus == .failed || node.iCloudStatus == .unavailable {
@@ -593,7 +584,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
                     return ("icloud", .secondaryLabelColor, "")
                 }
             }()
-            statusIcon.image = Self.cachedSymbol(cloudSymbol)
+            statusIcon.image = ReaderAppearance.cachedTemplateSymbol(cloudSymbol)
             statusIcon.contentTintColor = tint
             statusIcon.toolTip = tip
         }

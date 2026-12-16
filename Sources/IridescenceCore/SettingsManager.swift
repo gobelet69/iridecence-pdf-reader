@@ -49,8 +49,8 @@ public final class SettingsManager: @unchecked Sendable {
         registerDefaults()
     }
 
-    public func registerDefaults() {
-        let initial: [String: Any] = [
+    internal static func defaultPreferenceValues() -> [String: Any] {
+        [
             SettingsKeys.restoreSession: true,
             SettingsKeys.rememberRecents: true,
             SettingsKeys.reopenClosedTabs: true,
@@ -73,7 +73,10 @@ public final class SettingsManager: @unchecked Sendable {
             SettingsKeys.autoCopyOcr: true,
             SettingsKeys.receivePrereleaseUpdates: false
         ]
-        defaults.register(defaults: initial)
+    }
+
+    public func registerDefaults() {
+        defaults.register(defaults: Self.defaultPreferenceValues())
     }
 
     public func bool(forKey key: String, default fallback: Bool = true) -> Bool {
@@ -221,27 +224,9 @@ public final class SettingsManager: @unchecked Sendable {
     }
 
     public func restoreAllDefaults() {
-        defaults.set(true, forKey: SettingsKeys.restoreSession)
-        defaults.set(true, forKey: SettingsKeys.rememberRecents)
-        defaults.set(true, forKey: SettingsKeys.reopenClosedTabs)
-        defaults.set(true, forKey: SettingsKeys.documentTabsEnabled)
-        defaults.set(true, forKey: SettingsKeys.openInNewTab)
-        defaults.set(1, forKey: SettingsKeys.defaultDisplayMode)
-        defaults.set(0, forKey: SettingsKeys.defaultZoomMode)
-        defaults.set(0, forKey: SettingsKeys.defaultHighlightColor)
-        defaults.set(true, forKey: SettingsKeys.restoreReadingPos)
-        defaults.set(true, forKey: SettingsKeys.autoRevealSidebar)
-        defaults.set(false, forKey: SettingsKeys.showHiddenFiles)
-        defaults.set(true, forKey: SettingsKeys.deepWorkspaceSearch)
-        defaults.set(0, forKey: SettingsKeys.indexingEngineMode)
-        defaults.set(0, forKey: SettingsKeys.indexingPerformanceMode)
-        defaults.set(0, forKey: SettingsKeys.indexMaxFileSizeMB)
-        defaults.set(true, forKey: SettingsKeys.restoreWorkspaceDocument)
-        defaults.set(true, forKey: SettingsKeys.restoreWorkspaceTabs)
-        defaults.set(0, forKey: SettingsKeys.appearanceMode)
-        defaults.set(true, forKey: SettingsKeys.liquidGlass)
-        defaults.set(true, forKey: SettingsKeys.autoCopyOcr)
-        defaults.set(false, forKey: SettingsKeys.receivePrereleaseUpdates)
+        for (key, value) in Self.defaultPreferenceValues() {
+            defaults.set(value, forKey: key)
+        }
     }
 
     @MainActor

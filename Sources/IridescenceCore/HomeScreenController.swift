@@ -213,15 +213,6 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
     private var cachedFavoriteEntries: [HomeDocumentEntry] = []
     private static let rowReuseID = NSUserInterfaceItemIdentifier("HomeDocRowView")
     private static let docCellReuseID = NSUserInterfaceItemIdentifier("HomeDocCellView")
-    private static var symbolCache: [String: NSImage] = [:]
-
-    private static func cachedSymbol(_ name: String) -> NSImage? {
-        if let cached = symbolCache[name] { return cached }
-        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
-        img.isTemplate = true
-        symbolCache[name] = img
-        return img
-    }
 
     public override init() {
         self.splitViewController = NSSplitViewController()
@@ -842,7 +833,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             sym = "doc.richtext"
         }
         cell.iconBadge.tintColor = .secondaryLabelColor
-        cell.iconBadge.imageView.image = Self.cachedSymbol(sym)
+        cell.iconBadge.imageView.image = ReaderAppearance.cachedTemplateSymbol(sym)
 
         cell.titleField.stringValue = entry.title
         cell.titleField.toolTip = entry.title
@@ -856,7 +847,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
         let favoriteAction = entry.isFavorite ? "Remove from Favorites" : "Add to Favorites"
         cell.favBtn.toolTip = favoriteAction
         cell.favBtn.setAccessibilityLabel(favoriteAction)
-        cell.favBtn.image = Self.cachedSymbol(entry.isFavorite ? "star.fill" : "star")
+        cell.favBtn.image = ReaderAppearance.cachedTemplateSymbol(entry.isFavorite ? "star.fill" : "star")
         cell.favBtn.contentTintColor = entry.isFavorite ? .labelColor : .secondaryLabelColor
 
         return cell

@@ -15,7 +15,7 @@ public enum WindowKind: Sendable {
         case .reader:
             return NSSize(width: 1240.0, height: 820.0)
         case .palette:
-            return NSSize(width: 620.0, height: 48.0)
+            return NSSize(width: UIConstants.paletteWidth, height: UIConstants.paletteCollapsedHeight)
         case .debugConsole:
             return NSSize(width: 720.0, height: 480.0)
         case .utility:
@@ -30,7 +30,7 @@ public enum WindowKind: Sendable {
         case .reader:
             return NSSize(width: 740.0, height: 480.0)
         case .palette:
-            return NSSize(width: 620.0, height: 48.0)
+            return NSSize(width: UIConstants.paletteWidth, height: UIConstants.paletteCollapsedHeight)
         case .debugConsole:
             return NSSize(width: 520.0, height: 340.0)
         case .utility:

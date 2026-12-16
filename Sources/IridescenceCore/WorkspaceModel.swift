@@ -126,12 +126,26 @@ public struct SystemICloudProviderBackend: ICloudProviderBackend, Sendable {
 
 @MainActor
 public enum ICloudCoordinator {
+    /// Returns true if `name` matches the `.Filename.icloud` placeholder pattern.
+    nonisolated public static func isPlaceholderFilename(_ name: String) -> Bool {
+        let utf8 = name.utf8
+        guard utf8.first == UInt8(ascii: "."), utf8.count > 7 else { return false }
+        return name.lowercased().hasSuffix(".icloud")
+    }
+
+    /// Strips leading `.` and trailing `.icloud` from a placeholder filename when non-empty.
+    nonisolated public static func logicalFilename(for name: String) -> String {
+        guard isPlaceholderFilename(name) else { return name }
+        let stripped = String(name.dropFirst().dropLast(".icloud".count))
+        return stripped.isEmpty ? name : stripped
+    }
+
     /// Converts a `.Filename.pdf.icloud` placeholder URL into its logical materialized `Filename.pdf` URL.
     nonisolated public static func logicalURL(for url: URL) -> URL {
         let name = url.lastPathComponent
-        if name.hasPrefix(".") && name.lowercased().hasSuffix(".icloud") {
-            let stripped = String(name.dropFirst().dropLast(".icloud".count))
-            if !stripped.isEmpty {
+        if isPlaceholderFilename(name) {
+            let stripped = logicalFilename(for: name)
+            if stripped != name {
                 return url.deletingLastPathComponent().appendingPathComponent(stripped)
             }
         }
@@ -410,14 +424,7 @@ public final class WorkspaceNode: NSObject {
         children: [WorkspaceNode] = [],
         isLoaded: Bool = false
     ) {
-        let cleanName: String
-        if name.lowercased().hasSuffix(".icloud") && name.hasPrefix(".") {
-            let trimmed = String(name.dropFirst().dropLast(".icloud".count))
-            cleanName = trimmed.isEmpty ? name : trimmed
-        } else {
-            cleanName = name
-        }
-        self.name = cleanName
+        self.name = ICloudCoordinator.logicalFilename(for: name)
         self.path = path
         self.isDirectory = isDirectory
         self.iCloudStatus = iCloudStatus
@@ -478,7 +485,7 @@ public final class WorkspaceNode: NSObject {
                 : SystemICloudProviderBackend.inspectSystemStatus(for: URL(fileURLWithPath: fullPath)).status
 
             let logicalNameLower = isICloudPlaceholder
-                ? String(rawName.dropFirst().dropLast(".icloud".count)).lowercased()
+                ? ICloudCoordinator.logicalFilename(for: rawName).lowercased()
                 : rawName.lowercased()
 
             if let existing = nodesByLogicalKey[logicalNameLower] {
@@ -515,9 +522,7 @@ public final class WorkspaceNode: NSObject {
 
     @inline(__always)
     private static func isICloudPlaceholderName(_ name: String) -> Bool {
-        let utf8 = name.utf8
-        guard utf8.first == UInt8(ascii: "."), utf8.count > 7 else { return false }
-        return name.lowercased().hasSuffix(".icloud")
+        ICloudCoordinator.isPlaceholderFilename(name)
     }
 
     @inline(__always)
@@ -662,7 +667,7 @@ public final class WorkspaceNode: NSObject {
                 } else {
                     if isPlaceholder {
                         if onlyLocallyAvailable { continue }
-                        let logicalLower = String(rawName.dropFirst().dropLast(".icloud".count)).lowercased()
+                        let logicalLower = ICloudCoordinator.logicalFilename(for: rawName).lowercased()
                         localFiles.append((logicalLower, fullPath, 0, 0, true))
                     } else {
                         if fstatat(dfd, rawName, &st, 0) != 0 { continue }

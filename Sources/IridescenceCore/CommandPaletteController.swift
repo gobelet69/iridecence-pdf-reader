@@ -146,7 +146,6 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     private static var maskImageCache: [String: NSImage] = [:]
     private static let cellReuseID = NSUserInterfaceItemIdentifier("PaletteResultCell")
     private static let rowReuseID = NSUserInterfaceItemIdentifier("PaletteRowView")
-    private static var iconCache: [String: NSImage] = [:]
 
     public override init() {
         self.panel = FloatingPalettePanel()
@@ -599,16 +598,7 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
                 ))
             } else if SettingsManager.shared.deepWorkspaceSearch, let root = workspaceRootProvider?() {
                 let matches = WorkspaceIndex.shared.search(wsQuery, maxResults: 30, within: root)
-                for m in matches {
-                    built.append(PaletteItem(
-                        title: m.snippet,
-                        subtitle: "\(m.fileName) — Page \(m.pageIndex + 1)",
-                        badge: "p.\(m.pageIndex + 1)",
-                        iconName: "doc.text.magnifyingglass",
-                        action: .openFileAtPage(m.pdfPath, m.pageIndex),
-                        score: 500
-                    ))
-                }
+                built.append(contentsOf: Self.mapWorkspaceMatches(matches))
             }
         } else if trimmed.hasPrefix("/") {
             let pdfQuery = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
@@ -684,59 +674,9 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
             }
         } else {
             // Standard file & command search
-            if let pageNum = Int(trimmed), pageNum >= 1 {
-                built.append(PaletteItem(
-                    title: "Go to Page \(pageNum)",
-                    subtitle: "Jump directly to page \(pageNum)",
-                    badge: "p.\(pageNum)",
-                    iconName: "arrow.right.doc.on.clipboard",
-                    action: .goToPage(pageNum),
-                    score: 950
-                ))
-            }
-
             let allFiles = (workspaceFilesProvider?() ?? []) + (recentFilesProvider?() ?? [])
             let preindexed = ensurePreindexedFiles(rawFiles: allFiles)
-            var qLowerBytes: [UInt8] = []
-            var qIsASCII = true
-            for b in trimmed.utf8 {
-                if b >= 0x80 { qIsASCII = false; break }
-                qLowerBytes.append((b >= 65 && b <= 90) ? (b | 32) : b)
-            }
-
-            var topMatches = built
-            for entry in preindexed {
-                let scoreOpt: Int? = (qIsASCII && entry.titleIsASCII)
-                    ? Self.scoreASCIIBytes(candidateLower: entry.lowerTitleUTF8, queryLower: qLowerBytes)
-                    : Self.scoreQueryMatch(candidate: entry.title, query: trimmed)
-                if let score = scoreOpt {
-                    let candidateItem = PaletteItem(
-                        title: entry.title,
-                        subtitle: entry.subtitle,
-                        badge: "PDF",
-                        iconName: "doc.richtext",
-                        action: .openFile(entry.path),
-                        score: score
-                    )
-                    Self.topKInsert(candidateItem, into: &topMatches, k: 50)
-                }
-            }
-
-            for cmd in Self.allBuiltInCommands() {
-                if let score = Self.scoreQueryMatch(candidate: cmd.title, query: trimmed) {
-                    let cmdItem = PaletteItem(
-                        title: cmd.title,
-                        subtitle: cmd.subtitle,
-                        badge: cmd.shortcut,
-                        iconName: cmd.icon,
-                        action: .executeCommand(cmd.commandId),
-                        score: score - 40
-                    )
-                    Self.topKInsert(cmdItem, into: &topMatches, k: 50)
-                }
-            }
-            topMatches.sort { $0.score > $1.score }
-            built = topMatches
+            built = Self.rankFilesAndCommands(query: trimmed, preindexed: preindexed, checkCancellation: false)
         }
 
         items = Array(built.prefix(50))
@@ -749,7 +689,76 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         }
     }
 
-    public static func allBuiltInCommands() -> [(commandId: String, title: String, subtitle: String, shortcut: String, icon: String)] {
+    nonisolated private static func mapWorkspaceMatches(_ matches: [WorkspaceSearchMatch]) -> [PaletteItem] {
+        matches.map {
+            PaletteItem(
+                title: $0.snippet,
+                subtitle: "\($0.fileName) — Page \($0.pageIndex + 1)",
+                badge: "p.\($0.pageIndex + 1)",
+                iconName: "doc.text.magnifyingglass",
+                action: .openFileAtPage($0.pdfPath, $0.pageIndex),
+                score: 500
+            )
+        }
+    }
+
+    nonisolated private static func rankFilesAndCommands(
+        query: String,
+        preindexed: [PreindexedPaletteFile],
+        checkCancellation: Bool
+    ) -> [PaletteItem] {
+        var topMatches: [PaletteItem] = []
+        if let pageNum = Int(query), pageNum >= 1 {
+            topMatches.append(PaletteItem(
+                title: "Go to Page \(pageNum)",
+                subtitle: "Jump directly to page \(pageNum)",
+                badge: "p.\(pageNum)",
+                iconName: "arrow.right.doc.on.clipboard",
+                action: .goToPage(pageNum),
+                score: 950
+            ))
+        }
+        var qLowerBytes: [UInt8] = []
+        var qIsASCII = true
+        for b in query.utf8 {
+            if b >= 0x80 { qIsASCII = false; break }
+            qLowerBytes.append((b >= 65 && b <= 90) ? (b | 32) : b)
+        }
+        for entry in preindexed {
+            if checkCancellation && Task.isCancelled { return [] }
+            let scoreOpt: Int? = (qIsASCII && entry.titleIsASCII)
+                ? scoreASCIIBytes(candidateLower: entry.lowerTitleUTF8, queryLower: qLowerBytes)
+                : scoreQueryMatch(candidate: entry.title, query: query)
+            if let score = scoreOpt {
+                let candidateItem = PaletteItem(
+                    title: entry.title,
+                    subtitle: entry.subtitle,
+                    badge: "PDF",
+                    iconName: "doc.richtext",
+                    action: .openFile(entry.path),
+                    score: score
+                )
+                topKInsert(candidateItem, into: &topMatches, k: 50)
+            }
+        }
+        for cmd in allBuiltInCommands() {
+            if let score = scoreQueryMatch(candidate: cmd.title, query: query) {
+                let cmdItem = PaletteItem(
+                    title: cmd.title,
+                    subtitle: cmd.subtitle,
+                    badge: cmd.shortcut,
+                    iconName: cmd.icon,
+                    action: .executeCommand(cmd.commandId),
+                    score: score - 40
+                )
+                topKInsert(cmdItem, into: &topMatches, k: 50)
+            }
+        }
+        topMatches.sort { $0.score > $1.score }
+        return Array(topMatches.prefix(50))
+    }
+
+    nonisolated public static func allBuiltInCommands() -> [(commandId: String, title: String, subtitle: String, shortcut: String, icon: String)] {
         [
             ("open_pdf", "Open PDF Document…", "Choose a PDF file from disk", "⌘O", "doc.badge.plus"),
             ("open_folder", "Open Workspace Folder…", "Mount a directory tree in the Workspace Explorer", "⇧⌘O", "folder.badge.plus"),
@@ -788,14 +797,6 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
 
     public func numberOfRows(in tableView: NSTableView) -> Int {
         items.count
-    }
-
-    private static func cachedSymbol(named name: String) -> NSImage? {
-        if let cached = iconCache[name] { return cached }
-        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
-        img.isTemplate = true
-        iconCache[name] = img
-        return img
     }
 
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -837,7 +838,7 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
             cell = PaletteResultCellView(frame: NSRect(x: 0, y: 0, width: UIConstants.paletteWidth - 20.0, height: UIConstants.rowHeightPalette))
             cell.identifier = Self.cellReuseID
         }
-        cell.iconView.image = Self.cachedSymbol(named: item.iconName)
+        cell.iconView.image = ReaderAppearance.cachedTemplateSymbol(item.iconName)
         cell.titleField.stringValue = item.title
         cell.subtitleField.stringValue = item.subtitle
         cell.badgeField.stringValue = item.badge
@@ -861,7 +862,7 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
                 queryTask = Task.detached(priority: .userInitiated) { [weak self] in
                     let matches = WorkspaceIndex.shared.search(term, maxResults: 30, within: root)
                     guard !Task.isCancelled else { return }
-                    let found = matches.map { PaletteItem(title: $0.snippet, subtitle: "\($0.fileName) — Page \($0.pageIndex + 1)", badge: "p.\($0.pageIndex + 1)", iconName: "doc.text.magnifyingglass", action: .openFileAtPage($0.pdfPath, $0.pageIndex), score: 500) }
+                    let found = Self.mapWorkspaceMatches(matches)
                     await MainActor.run {
                         guard let self, self.queryGeneration == generation,
                               self.workspaceRootProvider?() == root, SettingsManager.shared.deepWorkspaceSearch else { return }
@@ -885,37 +886,10 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         }
         let rawFiles = (workspaceFilesProvider?() ?? []) + (recentFilesProvider?() ?? [])
         let cache = fileIndexCache
-        let commands = Self.allBuiltInCommands().map { PaletteItem(title: $0.title, subtitle: $0.subtitle, badge: $0.shortcut, iconName: $0.icon, action: .executeCommand($0.commandId)) }
         queryTask = Task.detached(priority: .userInitiated) { [weak self] in
             let preindexed = cache.entries(for: rawFiles)
-            var topMatches: [PaletteItem] = []
-            if let number = Int(query), number >= 1 {
-                topMatches.append(PaletteItem(title: "Go to Page \(number)", subtitle: "Jump directly to page \(number)", badge: "p.\(number)", iconName: "arrow.right.doc.on.clipboard", action: .goToPage(number), score: 950))
-            }
-            var qLowerBytes: [UInt8] = []
-            var qIsASCII = true
-            for b in query.utf8 {
-                if b >= 0x80 { qIsASCII = false; break }
-                qLowerBytes.append((b >= 65 && b <= 90) ? (b | 32) : b)
-            }
-            for entry in preindexed {
-                if Task.isCancelled { return }
-                let scoreOpt: Int? = (qIsASCII && entry.titleIsASCII)
-                    ? Self.scoreASCIIBytes(candidateLower: entry.lowerTitleUTF8, queryLower: qLowerBytes)
-                    : Self.scoreQueryMatch(candidate: entry.title, query: query)
-                if let score = scoreOpt {
-                    let candidateItem = PaletteItem(title: entry.title, subtitle: entry.subtitle, badge: "PDF", iconName: "doc.richtext", action: .openFile(entry.path), score: score)
-                    Self.topKInsert(candidateItem, into: &topMatches, k: 50)
-                }
-            }
-            for command in commands {
-                if let score = Self.scoreQueryMatch(candidate: command.title, query: query) {
-                    let cmdItem = PaletteItem(title: command.title, subtitle: command.subtitle, badge: command.badge, iconName: command.iconName, action: command.action, score: score - 40)
-                    Self.topKInsert(cmdItem, into: &topMatches, k: 50)
-                }
-            }
-            topMatches.sort { $0.score > $1.score }
-            let matches = Array(topMatches.prefix(50))
+            let matches = Self.rankFilesAndCommands(query: query, preindexed: preindexed, checkCancellation: true)
+            if Task.isCancelled { return }
             await MainActor.run {
                 guard let self, self.queryGeneration == generation else { return }
                 self.items = matches
