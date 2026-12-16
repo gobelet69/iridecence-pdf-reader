@@ -7,40 +7,25 @@ cd "$ROOT_DIR"
 
 VERSION="${1:-2.5.0}"
 CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:--}"
-UNIVERSAL="${UNIVERSAL:-0}"
 APP_NAME="Iridecence PDF Reader.app"
 VOL_NAME="Iridescence PDF Reader"
+DMG_NAME="Iridescence-PDF-Reader-v${VERSION}-macOS-arm64.dmg"
 
-if [ "$UNIVERSAL" = "1" ]; then
-    DMG_NAME="Iridescence-PDF-Reader-v${VERSION}-macOS-universal.dmg"
-else
-    DMG_NAME="Iridescence-PDF-Reader-v${VERSION}-macOS-arm64.dmg"
-fi
-
-STAGE_DIR="/tmp/iridecence-dmg-stage"
+STAGE_DIR="$(mktemp -d /tmp/iridescence-dmg-stage.XXXXXX)"
+trap 'rm -rf "$STAGE_DIR"' EXIT
 OUT_DIR="$ROOT_DIR/dist"
 
 echo "=== Packaging ${DMG_NAME} ==="
 
-UNIVERSAL="$UNIVERSAL" PROFILE=release ./build_app.sh
+APP_VERSION="$VERSION" PROFILE=release CODE_SIGN_IDENTITY="$CODE_SIGN_IDENTITY" ./build_app.sh
 
-rm -rf "$STAGE_DIR"
-mkdir -p "$STAGE_DIR" "$OUT_DIR"
+mkdir -p "$OUT_DIR"
 
 echo "Staging $APP_NAME and /Applications symlink..."
 ditto --norsrc --noextattr --noqtn "$APP_NAME" "$STAGE_DIR/$APP_NAME"
 xattr -cr "$STAGE_DIR/$APP_NAME"
 
-if [ "$CODE_SIGN_IDENTITY" != "-" ]; then
-    echo "Signing with Developer ID: $CODE_SIGN_IDENTITY"
-    codesign --force --deep --options runtime --timestamp \
-        --sign "$CODE_SIGN_IDENTITY" "$STAGE_DIR/$APP_NAME"
-else
-    echo "Signing with ad-hoc identity (-)"
-    codesign --force --deep --sign - "$STAGE_DIR/$APP_NAME"
-fi
-
-codesign --verify --deep --strict --verbose=2 "$STAGE_DIR/$APP_NAME"
+"$ROOT_DIR/scripts/updates/sign-bundle.sh" --bundle "$STAGE_DIR/$APP_NAME" --identity "$CODE_SIGN_IDENTITY"
 ln -s /Applications "$STAGE_DIR/Applications"
 
 echo "Creating DMG at $OUT_DIR/$DMG_NAME..."

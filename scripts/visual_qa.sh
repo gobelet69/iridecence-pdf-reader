@@ -7,7 +7,7 @@ mkdir -p "$QA_DIR"
 QA_BUNDLE="$(mktemp -d /tmp/iridescence-reader-qa.XXXXXX)/Reader QA.app"
 APP_BUNDLE="$QA_BUNDLE" ./build_app.sh
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier org.111iridescence.pdfreader.visualqa' "$QA_BUNDLE/Contents/Info.plist"
-codesign --force --deep --sign - "$QA_BUNDLE"
+./scripts/updates/sign-bundle.sh --bundle "$QA_BUNDLE" --identity -
 IRIDESCENCE_SWIFT_VISUAL_QA=1 \
 IRIDESCENCE_SWIFT_QA_DIR="$QA_DIR" \
 IRIDESCENCE_QA_CACHE_DIR="$(dirname "$QA_BUNDLE")/cache" \
