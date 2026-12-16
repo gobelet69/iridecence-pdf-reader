@@ -16,6 +16,9 @@ public enum SettingsKeys {
     public static let autoRevealSidebar = "PrefAutoRevealSidebar"
     public static let showHiddenFiles = "PrefShowHiddenFiles"
     public static let deepWorkspaceSearch = "PrefDeepWorkspaceSearch"
+    public static let indexingEngineMode = "PrefIndexingEngineMode"         // 0=Auto, 1=Helper, 2=In-Process
+    public static let indexingPerformanceMode = "PrefIndexingPerformanceMode" // 0=Adaptive, 1=Eco, 2=Balanced, 3=Max
+    public static let indexMaxFileSizeMB = "PrefIndexMaxFileSizeMB"         // 0=Unlimited, 25, 100, 250
     public static let restoreWorkspaceDocument = "PrefRestoreWorkspaceDocument"
     public static let restoreWorkspaceTabs = "PrefRestoreWorkspaceTabs"
     public static let workspaceSessions = "WorkspaceSessionsV1"
@@ -60,6 +63,9 @@ public final class SettingsManager: @unchecked Sendable {
             SettingsKeys.autoRevealSidebar: true,
             SettingsKeys.showHiddenFiles: false,
             SettingsKeys.deepWorkspaceSearch: true,
+            SettingsKeys.indexingEngineMode: 0,
+            SettingsKeys.indexingPerformanceMode: 0,
+            SettingsKeys.indexMaxFileSizeMB: 0,
             SettingsKeys.restoreWorkspaceDocument: true,
             SettingsKeys.restoreWorkspaceTabs: true,
             SettingsKeys.appearanceMode: 0,
@@ -175,6 +181,25 @@ public final class SettingsManager: @unchecked Sendable {
         set { set(newValue, forKey: SettingsKeys.deepWorkspaceSearch) }
     }
 
+    public var indexingEngineMode: Int {
+        get { min(max(int(forKey: SettingsKeys.indexingEngineMode, default: 0), 0), 2) }
+        set { set(min(max(newValue, 0), 2), forKey: SettingsKeys.indexingEngineMode) }
+    }
+
+    public var indexingPerformanceMode: Int {
+        get { min(max(int(forKey: SettingsKeys.indexingPerformanceMode, default: 0), 0), 3) }
+        set { set(min(max(newValue, 0), 3), forKey: SettingsKeys.indexingPerformanceMode) }
+    }
+
+    public var indexMaxFileSizeMB: Int {
+        get { max(0, int(forKey: SettingsKeys.indexMaxFileSizeMB, default: 0)) }
+        set { set(max(0, newValue), forKey: SettingsKeys.indexMaxFileSizeMB) }
+    }
+
+    public var indexMaxFileSizeBytes: UInt64 {
+        indexMaxFileSizeMB > 0 ? UInt64(indexMaxFileSizeMB) * 1024 * 1024 : 0
+    }
+
     public var appearanceMode: Int {
         get { min(max(int(forKey: SettingsKeys.appearanceMode, default: 0), 0), 2) }
         set { set(min(max(newValue, 0), 2), forKey: SettingsKeys.appearanceMode) }
@@ -208,6 +233,9 @@ public final class SettingsManager: @unchecked Sendable {
         defaults.set(true, forKey: SettingsKeys.autoRevealSidebar)
         defaults.set(false, forKey: SettingsKeys.showHiddenFiles)
         defaults.set(true, forKey: SettingsKeys.deepWorkspaceSearch)
+        defaults.set(0, forKey: SettingsKeys.indexingEngineMode)
+        defaults.set(0, forKey: SettingsKeys.indexingPerformanceMode)
+        defaults.set(0, forKey: SettingsKeys.indexMaxFileSizeMB)
         defaults.set(true, forKey: SettingsKeys.restoreWorkspaceDocument)
         defaults.set(true, forKey: SettingsKeys.restoreWorkspaceTabs)
         defaults.set(0, forKey: SettingsKeys.appearanceMode)

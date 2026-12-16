@@ -14,6 +14,7 @@ private struct IndexerManifest: Decodable {
     let outputCachePath: String
     let workers: Int
     let batchPauseMs: Int?
+    let reportProgress: Bool?
     let unchangedPaths: [String]
     let toParse: [IndexerEntry]
 
@@ -35,6 +36,7 @@ enum IridescenceIndexerMain {
     static func main() {
         signal(SIGTERM, handleSignal)
         signal(SIGINT, handleSignal)
+        signal(SIGPIPE, SIG_IGN)
 
         let stdinData = FileHandle.standardInput.readDataToEndOfFile()
         guard !stdinData.isEmpty,
@@ -98,25 +100,62 @@ enum IridescenceIndexerMain {
                 let writerLock = NSLock()
                 let items: [IndexerManifest.IndexerEntry]
                 let writer: OpaquePointer
+                let reportProgress: Bool
                 var nextIdx = 0
+                var completedCount = 0
+                var extractedPages = 0
+                var lastEmitTime: CFAbsoluteTime = 0
                 var failed = false
 
-                init(items: [IndexerManifest.IndexerEntry], writer: OpaquePointer) {
+                init(items: [IndexerManifest.IndexerEntry], writer: OpaquePointer, reportProgress: Bool) {
                     self.items = items
                     self.writer = writer
+                    self.reportProgress = reportProgress
                 }
 
                 func next() -> IndexerManifest.IndexerEntry? {
                     itemLock.lock()
                     defer { itemLock.unlock() }
                     guard !failed, gStopRequested == 0, nextIdx < items.count else { return nil }
-                    let item = items[nextIdx]
-                    nextIdx += 1
+                    let item = items[nextIndexValue()]
                     return item
+                }
+
+                private func nextIndexValue() -> Int {
+                    let current = nextIdx
+                    nextIdx += 1
+                    return current
+                }
+
+                func recordCompleted(filePath: String, pages: Int) {
+                    itemLock.lock()
+                    completedCount += 1
+                    extractedPages += max(0, pages)
+                    let done = completedCount
+                    let total = items.count
+                    let totalPages = extractedPages
+                    let now = CFAbsoluteTimeGetCurrent()
+                    let shouldEmit = reportProgress && (done == total || (now - lastEmitTime) >= 0.06)
+                    if shouldEmit {
+                        lastEmitTime = now
+                        let rawName = URL(fileURLWithPath: filePath).lastPathComponent
+                        let safeName = rawName
+                            .replacingOccurrences(of: "\t", with: " ")
+                            .replacingOccurrences(of: "\n", with: " ")
+                            .replacingOccurrences(of: "\r", with: " ")
+                        let line = "PROGRESS\t\(done)\t\(total)\t\(totalPages)\t\(safeName)\n"
+                        fputs(line, stdout)
+                        fflush(stdout)
+                    }
+                    itemLock.unlock()
                 }
             }
 
-            let state = ParseState(items: manifest.toParse, writer: writer)
+            let state = ParseState(
+                items: manifest.toParse,
+                writer: writer,
+                reportProgress: manifest.reportProgress ?? false
+            )
             let workers = max(1, min(8, manifest.workers))
             let pauseUs = useconds_t(max(0, min(50, manifest.batchPauseMs ?? 0)) * 1000)
             DispatchQueue.concurrentPerform(iterations: workers) { _ in
@@ -132,9 +171,11 @@ enum IridescenceIndexerMain {
                     if pauseUs > 0 && (localCount % 10 == 0) {
                         usleep(pauseUs)
                     }
+                    var extractedPageCount = 0
                     autoreleasepool {
                         guard let pdf = PDFDocument(url: URL(fileURLWithPath: item.path)), !pdf.isLocked else { return }
                         let pageCount = min(pdf.pageCount, Int(IR_MAX_PAGE_COUNT))
+                        extractedPageCount = pageCount
                         flatScratch.removeAll(keepingCapacity: true)
                         offsets.removeAll(keepingCapacity: true)
                         lens.removeAll(keepingCapacity: true)
@@ -193,6 +234,9 @@ enum IridescenceIndexerMain {
                             state.failed = true
                             state.itemLock.unlock()
                         }
+                    }
+                    if gStopRequested == 0 {
+                        state.recordCompleted(filePath: item.path, pages: extractedPageCount)
                     }
                     if flatScratch.capacity > 4 * 1024 * 1024 {
                         flatScratch = []

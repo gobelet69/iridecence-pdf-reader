@@ -6,6 +6,122 @@ import PDFKit
 import IridescenceNativeCore
 #endif
 
+public extension Notification.Name {
+    static let iridescenceIndexStateDidChange = Notification.Name("IridescenceIndexStateDidChange")
+}
+
+public enum WorkspaceIndexingPhase: String, Sendable, Equatable {
+    case idle
+    case disabled
+    case scanning
+    case loadingCache
+    case indexing
+    case finalizing
+    case ready
+    case cancelled
+    case failed
+
+    public var isBusy: Bool {
+        switch self {
+        case .scanning, .loadingCache, .indexing, .finalizing:
+            return true
+        case .idle, .disabled, .ready, .cancelled, .failed:
+            return false
+        }
+    }
+}
+
+public enum WorkspaceIndexingEngine: String, Sendable, Equatable {
+    case none
+    case cached
+    case helper
+    case inProcess
+
+    public var displayName: String {
+        switch self {
+        case .none:
+            return "Idle"
+        case .cached:
+            return "Cache (mmap)"
+        case .helper:
+            return "Helper"
+        case .inProcess:
+            return "In-Process"
+        }
+    }
+}
+
+public struct WorkspaceIndexSnapshot: Sendable, Equatable {
+    public var phase: WorkspaceIndexingPhase
+    public var workspaceRoot: String?
+    public var totalFiles: Int
+    public var processedFiles: Int
+    public var cachedFiles: Int
+    public var parsedFiles: Int
+    public var skippedCloudFiles: Int
+    public var skippedOversizedFiles: Int
+    public var indexedDocuments: Int
+    public var indexedPages: Int
+    public var currentFileName: String?
+    public var engine: WorkspaceIndexingEngine
+    public var workspaceCacheBytes: UInt64
+    public var totalCacheBytes: UInt64
+    public var lastCompletedAt: Date?
+    public var lastDurationSeconds: TimeInterval?
+    public var errorMessage: String?
+
+    public init(
+        phase: WorkspaceIndexingPhase = .idle,
+        workspaceRoot: String? = nil,
+        totalFiles: Int = 0,
+        processedFiles: Int = 0,
+        cachedFiles: Int = 0,
+        parsedFiles: Int = 0,
+        skippedCloudFiles: Int = 0,
+        skippedOversizedFiles: Int = 0,
+        indexedDocuments: Int = 0,
+        indexedPages: Int = 0,
+        currentFileName: String? = nil,
+        engine: WorkspaceIndexingEngine = .none,
+        workspaceCacheBytes: UInt64 = 0,
+        totalCacheBytes: UInt64 = 0,
+        lastCompletedAt: Date? = nil,
+        lastDurationSeconds: TimeInterval? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.phase = phase
+        self.workspaceRoot = workspaceRoot
+        self.totalFiles = totalFiles
+        self.processedFiles = processedFiles
+        self.cachedFiles = cachedFiles
+        self.parsedFiles = parsedFiles
+        self.skippedCloudFiles = skippedCloudFiles
+        self.skippedOversizedFiles = skippedOversizedFiles
+        self.indexedDocuments = indexedDocuments
+        self.indexedPages = indexedPages
+        self.currentFileName = currentFileName
+        self.engine = engine
+        self.workspaceCacheBytes = workspaceCacheBytes
+        self.totalCacheBytes = totalCacheBytes
+        self.lastCompletedAt = lastCompletedAt
+        self.lastDurationSeconds = lastDurationSeconds
+        self.errorMessage = errorMessage
+    }
+
+    public static let idle = WorkspaceIndexSnapshot()
+
+    public var progressFraction: Double {
+        if totalFiles > 0 {
+            return min(1.0, max(0.0, Double(processedFiles) / Double(totalFiles)))
+        }
+        return phase == .ready ? 1.0 : 0.0
+    }
+
+    public var isBusy: Bool {
+        phase.isBusy
+    }
+}
+
 public struct IndexedDocument: Sendable, Equatable {
     public var path: String
     public var mtime: UInt64
@@ -167,6 +283,35 @@ public final class WorkspaceIndex: @unchecked Sendable {
     private var isSortedDirty = false
     private var workspaceGeneration = UUID()
     private var activeHelperCancelByGen: [UUID: @Sendable () -> Void] = [:]
+    private var statusSnapshot = WorkspaceIndexSnapshot.idle
+    private var lastProgressNotifyTime: CFAbsoluteTime = 0
+
+    public var snapshot: WorkspaceIndexSnapshot {
+        lock.withLock { statusSnapshot }
+    }
+
+    private func updateSnapshot(forceNotify: Bool = false, _ mutate: (inout WorkspaceIndexSnapshot) -> Void) {
+        let shouldNotify: Bool = lock.withLock {
+            let oldPhase = statusSnapshot.phase
+            mutate(&statusSnapshot)
+            let now = CFAbsoluteTimeGetCurrent()
+            let reachedEnd = statusSnapshot.totalFiles > 0 && statusSnapshot.processedFiles >= statusSnapshot.totalFiles
+            if forceNotify || statusSnapshot.phase != oldPhase || reachedEnd || (now - lastProgressNotifyTime) >= 0.08 {
+                lastProgressNotifyTime = now
+                return true
+            }
+            return false
+        }
+        if shouldNotify {
+            if Thread.isMainThread {
+                NotificationCenter.default.post(name: .iridescenceIndexStateDidChange, object: self)
+            } else {
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .iridescenceIndexStateDidChange, object: self)
+                }
+            }
+        }
+    }
 
     public init() {
         #if canImport(IridescenceNativeCore)
@@ -460,6 +605,224 @@ public final class WorkspaceIndex: @unchecked Sendable {
         beginWorkspace()
     }
 
+    public func currentMemoryStats() -> (documents: Int, pages: Int) {
+        lock.withLock {
+            #if canImport(IridescenceNativeCore)
+            let docs = nativeEntries.count
+            let pages = nativeEntries.values.reduce(0) { $0 + $1.pageCount }
+            return (docs, pages)
+            #else
+            let docs = entries.count
+            let pages = entries.values.reduce(0) { $0 + $1.doc.pageTexts.count }
+            return (docs, pages)
+            #endif
+        }
+    }
+
+    public static func workspaceCacheFileURL(
+        forRoot rootPath: String,
+        legacyCache: URL = defaultCacheURL()
+    ) -> URL {
+        workspaceCacheURL(root: rootPath, legacyCache: legacyCache)
+    }
+
+    public static func cacheDiskUsage(
+        forWorkspaceRoot rootPath: String?,
+        legacyCache: URL = defaultCacheURL()
+    ) -> (workspaceBytes: UInt64, totalBytes: UInt64) {
+        let fm = FileManager.default
+        let workspaceBytes: UInt64
+        if let rootPath, !rootPath.isEmpty {
+            let wsURL = workspaceCacheURL(root: rootPath, legacyCache: legacyCache)
+            let attrs = try? fm.attributesOfItem(atPath: wsURL.path)
+            workspaceBytes = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
+        } else {
+            workspaceBytes = 0
+        }
+
+        var totalBytes: UInt64 = 0
+        if let legacyAttrs = try? fm.attributesOfItem(atPath: legacyCache.path),
+           let legacySize = (legacyAttrs[.size] as? NSNumber)?.uint64Value {
+            totalBytes &+= legacySize
+        }
+
+        let dirURL = workspaceCacheDirectory(beside: legacyCache)
+        if let files = try? fm.contentsOfDirectory(
+            at: dirURL,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for fileURL in files {
+                if let vals = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                   vals.isRegularFile == true,
+                   let size = vals.fileSize, size > 0 {
+                    totalBytes &+= UInt64(size)
+                }
+            }
+        }
+        return (workspaceBytes, totalBytes)
+    }
+
+    public func removeWorkspaceCache(
+        forRoot rootPath: String,
+        legacyCache: URL = defaultCacheURL()
+    ) {
+        let wsURL = Self.workspaceCacheURL(root: rootPath, legacyCache: legacyCache)
+        try? FileManager.default.removeItem(at: wsURL)
+        refreshCacheMetrics(workspaceRoot: rootPath, legacyCache: legacyCache)
+    }
+
+    public func clearAllCaches(
+        workspaceRoot: String? = nil,
+        isEnabled: Bool = SettingsManager.shared.deepWorkspaceSearch,
+        legacyCache: URL = defaultCacheURL()
+    ) {
+        beginWorkspace()
+        try? FileManager.default.removeItem(at: legacyCache)
+        try? FileManager.default.removeItem(at: Self.workspaceCacheDirectory(beside: legacyCache))
+        updateSnapshot(forceNotify: true) { snap in
+            snap = WorkspaceIndexSnapshot(
+                phase: isEnabled ? .idle : .disabled,
+                workspaceRoot: workspaceRoot,
+                totalFiles: 0,
+                processedFiles: 0,
+                cachedFiles: 0,
+                parsedFiles: 0,
+                skippedCloudFiles: 0,
+                skippedOversizedFiles: 0,
+                indexedDocuments: 0,
+                indexedPages: 0,
+                currentFileName: nil,
+                engine: .none,
+                workspaceCacheBytes: 0,
+                totalCacheBytes: 0,
+                lastCompletedAt: nil,
+                lastDurationSeconds: nil,
+                errorMessage: nil
+            )
+        }
+    }
+
+    public func markIndexingQueued(workspaceRoot: String, generation: UUID) {
+        updateSnapshot(forceNotify: true) { snap in
+            guard workspaceGeneration == generation else { return }
+            snap.phase = .scanning
+            snap.workspaceRoot = workspaceRoot
+            snap.totalFiles = 0
+            snap.processedFiles = 0
+            snap.cachedFiles = 0
+            snap.parsedFiles = 0
+            snap.skippedCloudFiles = 0
+            snap.skippedOversizedFiles = 0
+            snap.currentFileName = nil
+            snap.engine = .none
+            snap.errorMessage = nil
+        }
+    }
+
+    public func markDisabled(
+        workspaceRoot: String?,
+        legacyCache: URL = defaultCacheURL()
+    ) {
+        let disk = Self.cacheDiskUsage(forWorkspaceRoot: workspaceRoot, legacyCache: legacyCache)
+        updateSnapshot(forceNotify: true) { snap in
+            snap.phase = .disabled
+            snap.workspaceRoot = workspaceRoot
+            snap.totalFiles = 0
+            snap.processedFiles = 0
+            snap.cachedFiles = 0
+            snap.parsedFiles = 0
+            snap.skippedCloudFiles = 0
+            snap.skippedOversizedFiles = 0
+            snap.indexedDocuments = 0
+            snap.indexedPages = 0
+            snap.currentFileName = nil
+            snap.engine = .none
+            snap.workspaceCacheBytes = disk.workspaceBytes
+            snap.totalCacheBytes = disk.totalBytes
+            snap.errorMessage = nil
+        }
+    }
+
+    public func markIdle(
+        workspaceRoot: String? = nil,
+        legacyCache: URL = defaultCacheURL()
+    ) {
+        let mem = currentMemoryStats()
+        let disk = Self.cacheDiskUsage(forWorkspaceRoot: workspaceRoot, legacyCache: legacyCache)
+        updateSnapshot(forceNotify: true) { snap in
+            snap.phase = .idle
+            snap.workspaceRoot = workspaceRoot
+            snap.totalFiles = 0
+            snap.processedFiles = 0
+            snap.cachedFiles = 0
+            snap.parsedFiles = 0
+            snap.skippedCloudFiles = 0
+            snap.skippedOversizedFiles = 0
+            snap.indexedDocuments = mem.documents
+            snap.indexedPages = mem.pages
+            snap.currentFileName = nil
+            snap.engine = .none
+            snap.workspaceCacheBytes = disk.workspaceBytes
+            snap.totalCacheBytes = disk.totalBytes
+            snap.errorMessage = nil
+        }
+    }
+
+    public func cancelActiveIndexing(
+        workspaceRoot: String? = nil,
+        legacyCache: URL = defaultCacheURL()
+    ) {
+        let pendingCancels: [@Sendable () -> Void] = lock.withLock {
+            let cancels = Array(activeHelperCancelByGen.values)
+            activeHelperCancelByGen.removeAll()
+            workspaceGeneration = UUID()
+            return cancels
+        }
+        for cancel in pendingCancels {
+            cancel()
+        }
+        let mem = currentMemoryStats()
+        let effectiveRoot = workspaceRoot ?? snapshot.workspaceRoot
+        let disk = Self.cacheDiskUsage(forWorkspaceRoot: effectiveRoot, legacyCache: legacyCache)
+        updateSnapshot(forceNotify: true) { snap in
+            snap.phase = .cancelled
+            snap.workspaceRoot = effectiveRoot
+            snap.indexedDocuments = mem.documents
+            snap.indexedPages = mem.pages
+            snap.currentFileName = nil
+            snap.workspaceCacheBytes = disk.workspaceBytes
+            snap.totalCacheBytes = disk.totalBytes
+        }
+    }
+
+    public func refreshCacheMetrics(
+        workspaceRoot: String? = nil,
+        legacyCache: URL = defaultCacheURL()
+    ) {
+        let mem = currentMemoryStats()
+        let effectiveRoot = workspaceRoot ?? snapshot.workspaceRoot
+        let disk = Self.cacheDiskUsage(forWorkspaceRoot: effectiveRoot, legacyCache: legacyCache)
+        updateSnapshot(forceNotify: true) { snap in
+            if snap.workspaceRoot == nil, let workspaceRoot {
+                snap.workspaceRoot = workspaceRoot
+            }
+            if !snap.isBusy {
+                snap.indexedDocuments = mem.documents
+                snap.indexedPages = mem.pages
+            }
+            snap.workspaceCacheBytes = disk.workspaceBytes
+            snap.totalCacheBytes = disk.totalBytes
+        }
+    }
+
+    /// Test helper to update snapshot deterministically when exercising UI synchronization.
+    internal func setSnapshotForTesting(_ newSnapshot: WorkspaceIndexSnapshot) {
+        updateSnapshot(forceNotify: true) { snap in
+            snap = newSnapshot
+        }
+    }
+
     static func workspaceCacheDirectory(beside legacyCache: URL = defaultCacheURL()) -> URL {
         legacyCache.deletingLastPathComponent().appendingPathComponent("workspace_indexes", isDirectory: true)
     }
@@ -729,15 +1092,57 @@ public final class WorkspaceIndex: @unchecked Sendable {
 
     // MARK: - Incremental Indexing & Search
 
-    public func indexWorkspaceDirectory(_ rootPath: String, generation: UUID,
-                                        legacyCache: URL = WorkspaceIndex.defaultCacheURL()) {
+    public func indexWorkspaceDirectory(
+        _ rootPath: String,
+        generation: UUID,
+        legacyCache: URL = WorkspaceIndex.defaultCacheURL(),
+        engineModeOverride: Int? = nil,
+        performanceModeOverride: Int? = nil,
+        maxFileSizeBytesOverride: UInt64? = nil
+    ) {
+        let startTime = CFAbsoluteTimeGetCurrent()
+        let effectiveEngineMode = engineModeOverride ?? SettingsManager.shared.indexingEngineMode
+        let effectivePerfMode = performanceModeOverride ?? SettingsManager.shared.indexingPerformanceMode
+        let maxFileSizeBytes = maxFileSizeBytesOverride ?? SettingsManager.shared.indexMaxFileSizeBytes
+
         guard isCurrent(generation) else { return }
+        updateSnapshot(forceNotify: true) { snap in
+            snap.phase = .scanning
+            snap.workspaceRoot = rootPath
+            snap.totalFiles = 0
+            snap.processedFiles = 0
+            snap.cachedFiles = 0
+            snap.parsedFiles = 0
+            snap.skippedCloudFiles = 0
+            snap.skippedOversizedFiles = 0
+            snap.currentFileName = nil
+            snap.engine = .none
+            snap.errorMessage = nil
+        }
+
         let pdfEntries = WorkspaceNode.collectAllPDFEntries(in: rootPath)
         guard isCurrent(generation) else { return }
 
-        var pathsByIdentity: [String: String] = [:]
-        pathsByIdentity.reserveCapacity(pdfEntries.count * 2)
+        var eligibleEntries: [WorkspaceNode.ScannedPDFEntry] = []
+        eligibleEntries.reserveCapacity(pdfEntries.count)
+        var skippedCloudFiles = 0
+        var skippedOversizedFiles = 0
         for entry in pdfEntries {
+            guard isCurrent(generation) else { return }
+            if entry.isPlaceholder {
+                skippedCloudFiles += 1
+                continue
+            }
+            if maxFileSizeBytes > 0 && entry.fileSize > maxFileSizeBytes {
+                skippedOversizedFiles += 1
+                continue
+            }
+            eligibleEntries.append(entry)
+        }
+
+        var pathsByIdentity: [String: String] = [:]
+        pathsByIdentity.reserveCapacity(eligibleEntries.count * 2)
+        for entry in eligibleEntries {
             guard isCurrent(generation) else { return }
             let logical = UIConstants.fastStandardizedLogicalPath(entry.path)
             pathsByIdentity[logical] = entry.path
@@ -747,6 +1152,18 @@ public final class WorkspaceIndex: @unchecked Sendable {
             }
         }
         let cache = Self.workspaceCacheURL(root: rootPath, legacyCache: legacyCache)
+        let totalEligible = eligibleEntries.count
+
+        updateSnapshot(forceNotify: true) { snap in
+            snap.phase = .loadingCache
+            snap.workspaceRoot = rootPath
+            snap.totalFiles = totalEligible
+            snap.processedFiles = 0
+            snap.cachedFiles = 0
+            snap.parsedFiles = 0
+            snap.skippedCloudFiles = skippedCloudFiles
+            snap.skippedOversizedFiles = skippedOversizedFiles
+        }
 
         #if canImport(IridescenceNativeCore)
         var changed = false
@@ -765,7 +1182,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
         var unchangedKeys: [String] = []
         var staleEntryCount = 0
         lock.lock()
-        for entry in pdfEntries where !entry.isPlaceholder {
+        for entry in eligibleEntries {
             if let existing = nativeEntries[entry.path],
                existing.mtime == entry.mtime && existing.fileSize == entry.fileSize {
                 unchangedKeys.append(entry.path)
@@ -777,44 +1194,133 @@ public final class WorkspaceIndex: @unchecked Sendable {
         let shouldCompactUnref = unreferencedNativeDocs > 0 || staleEntryCount > 0
         lock.unlock()
 
+        var usedEngine: WorkspaceIndexingEngine = totalEligible > 0 ? .cached : .none
+        var didFail = false
+
         if !toParse.isEmpty || changed || shouldCompactUnref {
-            let mode = ProcessInfo.processInfo.environment["IRIDESCENCE_INDEXER_MODE"] ?? "auto"
-            if mode == "helper" || (mode == "auto" && Self.shouldUseExternalIndexer(toParse: toParse)),
+            let mode = Self.resolveIndexerMode(engineMode: effectiveEngineMode)
+            let canUseHelper = (mode == "helper" && Self.externalIndexerExecutableURL() != nil)
+                || (mode == "auto" && Self.shouldUseExternalIndexer(toParse: toParse))
+
+            updateSnapshot(forceNotify: true) { snap in
+                snap.phase = toParse.isEmpty ? .finalizing : .indexing
+                snap.workspaceRoot = rootPath
+                snap.totalFiles = totalEligible
+                snap.processedFiles = unchangedKeys.count
+                snap.cachedFiles = unchangedKeys.count
+                snap.parsedFiles = 0
+                snap.skippedCloudFiles = skippedCloudFiles
+                snap.skippedOversizedFiles = skippedOversizedFiles
+                snap.engine = toParse.isEmpty ? .cached : (canUseHelper ? .helper : .inProcess)
+            }
+
+            var handledByHelper = false
+            if canUseHelper,
                runExternalIndexer(
                    cacheURL: cache,
                    toParse: toParse,
                    unchangedPaths: unchangedKeys,
                    rootPath: rootPath,
-                   generation: generation
-               ),
-               loadNativeCacheFile(cache, pathsByIdentity: pathsByIdentity, generation: generation, replaceExisting: true) {
-                if Self.allowPressureRelief && !Thread.isMainThread {
-                    ir_malloc_pressure_relief()
+                   generation: generation,
+                   performanceMode: effectivePerfMode
+               ) {
+                if isCurrent(generation) {
+                    updateSnapshot(forceNotify: true) { snap in
+                        snap.phase = .finalizing
+                        snap.processedFiles = totalEligible
+                        snap.parsedFiles = toParse.count
+                        snap.currentFileName = nil
+                    }
+                    if loadNativeCacheFile(cache, pathsByIdentity: pathsByIdentity, generation: generation, replaceExisting: true) {
+                        if Self.allowPressureRelief && !Thread.isMainThread {
+                            ir_malloc_pressure_relief()
+                        }
+                        usedEngine = toParse.isEmpty ? .cached : .helper
+                        handledByHelper = true
+                    }
                 }
-                return
             }
 
-            // Architecture A: Stream unchanged + freshly extracted PDFs directly into IRIDX1 .tmp file,
-            // rename atomically, and swap into zero-copy mmap (dropping heap slab to 0 bytes).
-            if streamUpdateAndReloadNative(
-                cacheURL: cache,
-                toParse: toParse,
-                unchangedPaths: unchangedKeys,
-                pathsByIdentity: pathsByIdentity,
-                generation: generation
-            ) {
-                if Self.allowPressureRelief && !Thread.isMainThread {
-                    ir_malloc_pressure_relief()
+            if !handledByHelper, isCurrent(generation) {
+                updateSnapshot(forceNotify: true) { snap in
+                    snap.phase = toParse.isEmpty ? .finalizing : .indexing
+                    snap.engine = toParse.isEmpty ? .cached : .inProcess
+                    snap.processedFiles = unchangedKeys.count
+                    snap.parsedFiles = 0
                 }
-            } else if !toParse.isEmpty {
-                let parsedDocs = parsePDFEntriesInParallel(toParse, generation: generation)
-                if !parsedDocs.isEmpty, isCurrent(generation) {
-                    if mergeNative(parsedDocs, generation: generation) { changed = true }
+                // Architecture A: Stream unchanged + freshly extracted PDFs directly into IRIDX1 .tmp file,
+                // rename atomically, and swap into zero-copy mmap (dropping heap slab to 0 bytes).
+                if streamUpdateAndReloadNative(
+                    cacheURL: cache,
+                    toParse: toParse,
+                    unchangedPaths: unchangedKeys,
+                    pathsByIdentity: pathsByIdentity,
+                    generation: generation,
+                    performanceMode: effectivePerfMode,
+                    unchangedCount: unchangedKeys.count
+                ) {
+                    if Self.allowPressureRelief && !Thread.isMainThread {
+                        ir_malloc_pressure_relief()
+                    }
+                    usedEngine = toParse.isEmpty ? .cached : .inProcess
+                } else if !toParse.isEmpty, isCurrent(generation) {
+                    let parsedDocs = parsePDFEntriesInParallel(
+                        toParse,
+                        generation: generation,
+                        performanceMode: effectivePerfMode,
+                        unchangedCount: unchangedKeys.count
+                    )
+                    if !parsedDocs.isEmpty, isCurrent(generation) {
+                        if mergeNative(parsedDocs, generation: generation) { changed = true }
+                    }
+                    if changed, isCurrent(generation) {
+                        updateSnapshot(forceNotify: true) { snap in
+                            snap.phase = .finalizing
+                            snap.currentFileName = nil
+                        }
+                        saveNativeWorkspaceCache(at: cache, generation: generation)
+                    }
+                    usedEngine = .inProcess
+                } else if changed, isCurrent(generation) {
+                    updateSnapshot(forceNotify: true) { snap in
+                        snap.phase = .finalizing
+                        snap.currentFileName = nil
+                    }
+                    saveNativeWorkspaceCache(at: cache, generation: generation)
+                    usedEngine = .cached
+                } else if !isCurrent(generation) {
+                    return
+                } else {
+                    didFail = true
                 }
-                if changed { saveNativeWorkspaceCache(at: cache, generation: generation) }
-            } else if changed {
-                saveNativeWorkspaceCache(at: cache, generation: generation)
             }
+        }
+
+        guard isCurrent(generation) else { return }
+        if eligibleEntries.isEmpty && unreferencedNativeDocs > 0 {
+            try? FileManager.default.removeItem(at: cache)
+        }
+        let memStats = currentMemoryStats()
+        let disk = Self.cacheDiskUsage(forWorkspaceRoot: rootPath, legacyCache: legacyCache)
+        let elapsed = max(0, CFAbsoluteTimeGetCurrent() - startTime)
+        updateSnapshot(forceNotify: true) { snap in
+            snap.phase = didFail ? .failed : .ready
+            snap.workspaceRoot = rootPath
+            snap.totalFiles = totalEligible
+            snap.processedFiles = totalEligible
+            snap.cachedFiles = unchangedKeys.count
+            snap.parsedFiles = toParse.count
+            snap.skippedCloudFiles = skippedCloudFiles
+            snap.skippedOversizedFiles = skippedOversizedFiles
+            snap.indexedDocuments = memStats.documents
+            snap.indexedPages = memStats.pages
+            snap.currentFileName = nil
+            snap.engine = usedEngine
+            snap.workspaceCacheBytes = disk.workspaceBytes
+            snap.totalCacheBytes = disk.totalBytes
+            snap.lastCompletedAt = didFail ? snap.lastCompletedAt : Date()
+            snap.lastDurationSeconds = elapsed
+            snap.errorMessage = didFail ? "Indexing failed to complete." : nil
         }
         #else
         func load(_ file: URL) -> [IndexedDocument]? {
@@ -831,32 +1337,84 @@ public final class WorkspaceIndex: @unchecked Sendable {
 
         var toParse: [WorkspaceNode.ScannedPDFEntry] = []
         toParse.reserveCapacity(64)
+        var unchangedCount = 0
         lock.lock()
-        for entry in pdfEntries where !entry.isPlaceholder {
+        for entry in eligibleEntries {
             if let existing = entries[entry.path]?.doc,
                existing.mtime == entry.mtime && existing.fileSize == entry.fileSize {
+                unchangedCount += 1
                 continue
             }
             toParse.append(entry)
         }
         lock.unlock()
 
+        updateSnapshot(forceNotify: true) { snap in
+            snap.phase = toParse.isEmpty ? .finalizing : .indexing
+            snap.totalFiles = totalEligible
+            snap.processedFiles = unchangedCount
+            snap.cachedFiles = unchangedCount
+            snap.parsedFiles = 0
+            snap.engine = toParse.isEmpty ? .cached : .inProcess
+        }
+
         if !toParse.isEmpty {
-            let parsedDocs = parsePDFEntriesInParallel(toParse, generation: generation)
+            let parsedDocs = parsePDFEntriesInParallel(
+                toParse,
+                generation: generation,
+                performanceMode: effectivePerfMode,
+                unchangedCount: unchangedCount
+            )
             if !parsedDocs.isEmpty, isCurrent(generation) {
                 if merge(parsedDocs, generation: generation) { changed = true }
             }
         }
 
-        if changed { saveWorkspaceCache(at: cache, generation: generation) }
+        if changed, isCurrent(generation) {
+            updateSnapshot(forceNotify: true) { snap in
+                snap.phase = .finalizing
+                snap.currentFileName = nil
+            }
+            saveWorkspaceCache(at: cache, generation: generation)
+        }
+
+        guard isCurrent(generation) else { return }
+        let memStats = currentMemoryStats()
+        let disk = Self.cacheDiskUsage(forWorkspaceRoot: rootPath, legacyCache: legacyCache)
+        let elapsed = max(0, CFAbsoluteTimeGetCurrent() - startTime)
+        updateSnapshot(forceNotify: true) { snap in
+            snap.phase = .ready
+            snap.workspaceRoot = rootPath
+            snap.totalFiles = totalEligible
+            snap.processedFiles = totalEligible
+            snap.cachedFiles = unchangedCount
+            snap.parsedFiles = toParse.count
+            snap.skippedCloudFiles = skippedCloudFiles
+            snap.skippedOversizedFiles = skippedOversizedFiles
+            snap.indexedDocuments = memStats.documents
+            snap.indexedPages = memStats.pages
+            snap.currentFileName = nil
+            snap.engine = toParse.isEmpty ? (totalEligible > 0 ? .cached : .none) : .inProcess
+            snap.workspaceCacheBytes = disk.workspaceBytes
+            snap.totalCacheBytes = disk.totalBytes
+            snap.lastCompletedAt = Date()
+            snap.lastDurationSeconds = elapsed
+            snap.errorMessage = nil
+        }
         #endif
     }
 
-    private func parsePDFEntriesInParallel(_ toParse: [WorkspaceNode.ScannedPDFEntry], generation: UUID) -> [IndexedDocument] {
+    private func parsePDFEntriesInParallel(
+        _ toParse: [WorkspaceNode.ScannedPDFEntry],
+        generation: UUID,
+        performanceMode: Int = 0,
+        unchangedCount: Int = 0
+    ) -> [IndexedDocument] {
         final class ParallelParseState: @unchecked Sendable {
             let lock = NSLock()
             let items: [WorkspaceNode.ScannedPDFEntry]
             var nextIndex = 0
+            var completedCount = 0
             var parsed: [IndexedDocument] = []
 
             init(items: [WorkspaceNode.ScannedPDFEntry]) {
@@ -873,6 +1431,14 @@ public final class WorkspaceIndex: @unchecked Sendable {
                 return item
             }
 
+            func markCompleted() -> Int {
+                lock.lock()
+                completedCount += 1
+                let val = completedCount
+                lock.unlock()
+                return val
+            }
+
             func append(_ docs: [IndexedDocument]) {
                 guard !docs.isEmpty else { return }
                 lock.lock()
@@ -882,11 +1448,23 @@ public final class WorkspaceIndex: @unchecked Sendable {
         }
 
         let state = ParallelParseState(items: toParse)
-        let workerCount = min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
-        let effectiveWorkers = toParse.count < 4 ? 1 : workerCount
-        DispatchQueue.concurrentPerform(iterations: effectiveWorkers) { _ in
+        let totalBytes = toParse.reduce(into: UInt64(0)) { $0 &+= $1.fileSize }
+        let effectiveWorkers = Self.recommendedWorkerCount(
+            itemCount: max(1, toParse.count),
+            isExternalHelper: false,
+            totalBytes: totalBytes,
+            performanceMode: performanceMode
+        )
+        let pauseUs = useconds_t(max(0, min(50, Self.recommendedBatchPauseMs(performanceMode: performanceMode))) * 1000)
+
+        DispatchQueue.concurrentPerform(iterations: max(1, min(effectiveWorkers, toParse.count))) { _ in
             var localParsed: [IndexedDocument] = []
+            var localCount = 0
             while self.isCurrent(generation), let item = state.nextItem() {
+                localCount += 1
+                if pauseUs > 0 && (localCount % 10 == 0) {
+                    usleep(pauseUs)
+                }
                 autoreleasepool {
                     guard let pdf = PDFDocument(url: URL(fileURLWithPath: item.path)), !pdf.isLocked else { return }
                     let pageCount = min(pdf.pageCount, Self.maxPageCount)
@@ -905,25 +1483,86 @@ public final class WorkspaceIndex: @unchecked Sendable {
                     }
                     localParsed.append(IndexedDocument(path: item.path, mtime: item.mtime, fileSize: item.fileSize, pageTexts: pageTexts))
                 }
+                if self.isCurrent(generation) {
+                    let done = state.markCompleted()
+                    let name = UIConstants.fastLastPathComponent(item.path)
+                    self.updateSnapshot { snap in
+                        guard snap.phase == .indexing else { return }
+                        snap.parsedFiles = done
+                        snap.processedFiles = min(snap.totalFiles, unchangedCount + done)
+                        snap.currentFileName = name
+                    }
+                }
             }
             state.append(localParsed)
         }
         return state.parsed
     }
 
-    #if canImport(IridescenceNativeCore)
-    private static func recommendedWorkerCount(itemCount: Int, isExternalHelper: Bool, totalBytes: UInt64) -> Int {
+    internal static func resolveIndexerMode(engineMode: Int) -> String {
+        if let env = ProcessInfo.processInfo.environment["IRIDESCENCE_INDEXER_MODE"], !env.isEmpty {
+            return env
+        }
+        switch engineMode {
+        case 1:
+            return "helper"
+        case 2:
+            return "inprocess"
+        default:
+            return "auto"
+        }
+    }
+
+    internal static func recommendedBatchPauseMs(performanceMode: Int) -> Int {
+        let adaptivePause = AdaptiveResourcePolicy.shared.currentBudgets.indexingBatchPauseMs
+        switch performanceMode {
+        case 1:
+            return max(10, adaptivePause)
+        case 2:
+            return max(2, adaptivePause)
+        case 3:
+            return 0
+        default:
+            return adaptivePause
+        }
+    }
+
+    internal static func recommendedWorkerCount(
+        itemCount: Int,
+        isExternalHelper: Bool,
+        totalBytes: UInt64,
+        performanceMode: Int = 0
+    ) -> Int {
         if let env = ProcessInfo.processInfo.environment["IRIDESCENCE_INDEX_WORKERS"],
            let explicit = Int(env), explicit >= 1 {
             return min(8, min(itemCount, explicit))
         }
-        return AdaptiveResourcePolicy.shared.recommendedIndexingWorkers(
-            itemCount: itemCount,
-            totalBytes: totalBytes,
-            isExternalHelper: isExternalHelper
-        )
+        switch performanceMode {
+        case 1:
+            return 1
+        case 2:
+            let adaptive = AdaptiveResourcePolicy.shared.recommendedIndexingWorkers(
+                itemCount: itemCount,
+                totalBytes: totalBytes,
+                isExternalHelper: isExternalHelper
+            )
+            return min(itemCount, max(1, min(2, adaptive)))
+        case 3:
+            let caps = HardwareCapabilities.shared
+            if caps.dynamicConditions.memoryPressure == .critical {
+                return 1
+            }
+            return min(itemCount, min(8, max(2, caps.staticProfile.performanceCores)))
+        default:
+            return AdaptiveResourcePolicy.shared.recommendedIndexingWorkers(
+                itemCount: itemCount,
+                totalBytes: totalBytes,
+                isExternalHelper: isExternalHelper
+            )
+        }
     }
 
+    #if canImport(IridescenceNativeCore)
     private static func shouldUseExternalIndexer(toParse: [WorkspaceNode.ScannedPDFEntry]) -> Bool {
         let totalBytes = toParse.reduce(into: UInt64(0)) { $0 &+= $1.fileSize }
         return AdaptiveResourcePolicy.shared.shouldUseExternalIndexer(
@@ -952,6 +1591,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
         let outputCachePath: String
         let workers: Int
         let batchPauseMs: Int?
+        let reportProgress: Bool?
         let unchangedPaths: [String]
         let toParse: [IndexerEntry]
 
@@ -967,7 +1607,8 @@ public final class WorkspaceIndex: @unchecked Sendable {
         toParse: [WorkspaceNode.ScannedPDFEntry],
         unchangedPaths: [String],
         rootPath: String,
-        generation: UUID
+        generation: UUID,
+        performanceMode: Int
     ) -> Bool {
         _ = rootPath
         guard isCurrent(generation), !Task.isCancelled else { return false }
@@ -979,12 +1620,17 @@ public final class WorkspaceIndex: @unchecked Sendable {
             return false
         }
         let totalBytes = toParse.reduce(into: UInt64(0)) { $0 &+= $1.fileSize }
-        let budgets = AdaptiveResourcePolicy.shared.currentBudgets
         let manifest = IndexerManifest(
             existingCachePath: fm.fileExists(atPath: cacheURL.path) ? cacheURL.path : nil,
             outputCachePath: cacheURL.path,
-            workers: Self.recommendedWorkerCount(itemCount: max(1, toParse.count), isExternalHelper: true, totalBytes: totalBytes),
-            batchPauseMs: budgets.indexingBatchPauseMs,
+            workers: Self.recommendedWorkerCount(
+                itemCount: max(1, toParse.count),
+                isExternalHelper: true,
+                totalBytes: totalBytes,
+                performanceMode: performanceMode
+            ),
+            batchPauseMs: Self.recommendedBatchPauseMs(performanceMode: performanceMode),
+            reportProgress: true,
             unchangedPaths: unchangedPaths,
             toParse: toParse.map { IndexerManifest.IndexerEntry(path: $0.path, mtime: $0.mtime, fileSize: $0.fileSize) }
         )
@@ -997,11 +1643,55 @@ public final class WorkspaceIndex: @unchecked Sendable {
         proc.executableURL = helperURL
         proc.qualityOfService = .utility
         let stdinPipe = Pipe()
+        let stdoutPipe = Pipe()
         proc.standardInput = stdinPipe
-        proc.standardOutput = FileHandle.nullDevice
+        proc.standardOutput = stdoutPipe
         proc.standardError = (ProcessInfo.processInfo.environment["IRIDESCENCE_INDEXER_STATS"] == "1")
             ? FileHandle.standardError
             : FileHandle.nullDevice
+
+        final class StdoutLineState: @unchecked Sendable {
+            let lock = NSLock()
+            var buffer = Data()
+        }
+        let lineState = StdoutLineState()
+        let readHandle = stdoutPipe.fileHandleForReading
+        let unchangedCount = unchangedPaths.count
+        readHandle.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            var lines: [String] = []
+            lineState.lock.lock()
+            lineState.buffer.append(chunk)
+            while let nlRange = lineState.buffer.firstRange(of: Data([0x0A])) {
+                let lineData = lineState.buffer.subdata(in: lineState.buffer.startIndex..<nlRange.lowerBound)
+                lineState.buffer.removeSubrange(lineState.buffer.startIndex...nlRange.lowerBound)
+                if let line = String(data: lineData, encoding: .utf8), !line.isEmpty {
+                    lines.append(line)
+                }
+            }
+            lineState.lock.unlock()
+            guard let self, self.isCurrent(generation) else { return }
+            for line in lines where line.hasPrefix("PROGRESS\t") {
+                let parts = line.split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false)
+                if parts.count >= 5, let done = Int(parts[1]) {
+                    let fileName = String(parts[4])
+                    self.updateSnapshot { snap in
+                        guard snap.phase == .indexing else { return }
+                        snap.parsedFiles = done
+                        snap.processedFiles = min(snap.totalFiles, unchangedCount + done)
+                        snap.currentFileName = fileName.isEmpty ? nil : fileName
+                    }
+                }
+            }
+        }
+        defer {
+            readHandle.readabilityHandler = nil
+            try? readHandle.close()
+        }
 
         let doneSem = DispatchSemaphore(value: 0)
         proc.terminationHandler = { _ in
@@ -1050,7 +1740,9 @@ public final class WorkspaceIndex: @unchecked Sendable {
         toParse: [WorkspaceNode.ScannedPDFEntry],
         unchangedPaths: [String],
         pathsByIdentity: [String: String],
-        generation: UUID
+        generation: UUID,
+        performanceMode: Int,
+        unchangedCount: Int
     ) -> Bool {
         guard isCurrent(generation) else { return false }
         let fm = FileManager.default
@@ -1092,6 +1784,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
                 let writerLock = NSLock()
                 let items: [WorkspaceNode.ScannedPDFEntry]
                 var nextIndex = 0
+                var completedCount = 0
                 let writer: OpaquePointer
                 var writeFailed = false
 
@@ -1108,19 +1801,39 @@ public final class WorkspaceIndex: @unchecked Sendable {
                     nextIndex += 1
                     return item
                 }
+
+                func markCompleted() -> Int {
+                    itemLock.lock()
+                    completedCount += 1
+                    let val = completedCount
+                    itemLock.unlock()
+                    return val
+                }
             }
 
             let state = StreamParseState(items: toParse, writer: writer)
             let totalBytes = toParse.reduce(into: UInt64(0)) { $0 &+= $1.fileSize }
-            let effectiveWorkers = Self.recommendedWorkerCount(itemCount: toParse.count, isExternalHelper: false, totalBytes: totalBytes)
+            let effectiveWorkers = Self.recommendedWorkerCount(
+                itemCount: toParse.count,
+                isExternalHelper: false,
+                totalBytes: totalBytes,
+                performanceMode: performanceMode
+            )
+            let pauseUs = useconds_t(max(0, min(50, Self.recommendedBatchPauseMs(performanceMode: performanceMode))) * 1000)
+
             DispatchQueue.concurrentPerform(iterations: effectiveWorkers) { _ in
                 var flatScratch: [UInt8] = []
                 flatScratch.reserveCapacity(65536)
                 var offsetsScratch: [Int] = []
                 var lensScratch: [UInt32] = []
                 var ptrsScratch: [UnsafePointer<UInt8>?] = []
+                var localCount = 0
 
                 while self.isCurrent(generation), let item = state.nextItem() {
+                    localCount += 1
+                    if pauseUs > 0 && (localCount % 10 == 0) {
+                        usleep(pauseUs)
+                    }
                     autoreleasepool {
                         guard let pdf = PDFDocument(url: URL(fileURLWithPath: item.path)), !pdf.isLocked else { return }
                         let pageCount = min(pdf.pageCount, Self.maxPageCount)
@@ -1182,6 +1895,16 @@ public final class WorkspaceIndex: @unchecked Sendable {
                             state.itemLock.unlock()
                         }
                     }
+                    if self.isCurrent(generation) {
+                        let done = state.markCompleted()
+                        let name = UIConstants.fastLastPathComponent(item.path)
+                        self.updateSnapshot { snap in
+                            guard snap.phase == .indexing else { return }
+                            snap.parsedFiles = done
+                            snap.processedFiles = min(snap.totalFiles, unchangedCount + done)
+                            snap.currentFileName = name
+                        }
+                    }
                     // Trim worker scratch if a single huge PDF spiked capacity (> 4 MB)
                     if flatScratch.capacity > 4 * 1024 * 1024 {
                         flatScratch = []
@@ -1197,6 +1920,11 @@ public final class WorkspaceIndex: @unchecked Sendable {
         guard writtenDocs > 0 else {
             // Keep existing behavior if all scanned PDFs were locked/unreadable and nothing to cache.
             return true
+        }
+
+        updateSnapshot(forceNotify: true) { snap in
+            snap.phase = .finalizing
+            snap.currentFileName = nil
         }
 
         let finishOK: Int32 = lock.withLock {

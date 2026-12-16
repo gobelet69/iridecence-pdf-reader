@@ -175,14 +175,15 @@ final class SoftwareUpdateTests: XCTestCase {
         NSApplication.shared.setActivationPolicy(.prohibited)
 
         let controller = SettingsWindowController()
-        controller.showWindow(tabIndex: 5)
+        let updatesIndex = SettingsWindowController.SettingsTab.updates.rawValue
+        controller.showWindow(tabIndex: updatesIndex)
         let win = try XCTUnwrap(controller.window)
         win.orderOut(nil)
         defer { win.close() }
 
         let content = try XCTUnwrap(win.contentView)
-        XCTAssertEqual(controller.activeTabIndex, 5)
-        for idx in 0..<6 {
+        XCTAssertEqual(controller.activeTabIndex, updatesIndex)
+        for idx in 0..<SettingsWindowController.SettingsTab.allCases.count {
             XCTAssertNotNil(findView(id: "settings.tab.\(idx)", in: content), "Missing settings tab \(idx)")
         }
 

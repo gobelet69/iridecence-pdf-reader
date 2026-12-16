@@ -774,6 +774,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             let root = self.contentMode == .workspace ? self.workspaceController.rootNode?.path : nil
             self.updateWorkspaceIndex(rootPath: root, reload: true)
         }
+        SettingsWindowController.shared.activeWorkspaceRootProvider = { [weak self] in
+            guard let self, self.contentMode == .workspace else { return nil }
+            return self.workspaceController.rootNode?.path
+        }
+        SettingsWindowController.shared.onRebuildIndexRequested = { [weak self] in
+            self?.rebuildWorkspaceIndex()
+        }
+        SettingsWindowController.shared.onCancelIndexRequested = { [weak self] in
+            self?.cancelWorkspaceIndexing()
+        }
+        SettingsWindowController.shared.onClearIndexCacheRequested = { [weak self] in
+            self?.clearWorkspaceIndexCache()
+        }
 
     }
 
@@ -1254,8 +1267,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func updateWorkspaceIndex(rootPath: String?, reload: Bool = false) {
-        let root = SettingsManager.shared.deepWorkspaceSearch ? rootPath : nil
-        guard reload || indexedWorkspaceRoot != root else { return }
+        let enabled = SettingsManager.shared.deepWorkspaceSearch
+        let root = enabled ? rootPath : nil
+        if !enabled {
+            let needsDisabledSync = reload
+                || indexedWorkspaceRoot != nil
+                || WorkspaceIndex.shared.snapshot.phase != .disabled
+                || WorkspaceIndex.shared.snapshot.workspaceRoot != rootPath
+            guard needsDisabledSync else { return }
+        } else {
+            guard reload || indexedWorkspaceRoot != root else { return }
+        }
 
         let previous = workspaceIndexTask
         previous?.cancel()
@@ -1267,7 +1289,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if commandPaletteController.panel.isVisible, commandPaletteController.searchField.stringValue.hasPrefix("//") {
             commandPaletteController.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         }
-        guard let root else { return }
+        guard let root else {
+            workspaceIndexTask = nil
+            if !enabled {
+                WorkspaceIndex.shared.markDisabled(workspaceRoot: rootPath)
+            } else {
+                WorkspaceIndex.shared.markIdle()
+            }
+            return
+        }
+        WorkspaceIndex.shared.markIndexingQueued(workspaceRoot: root, generation: generation)
         workspaceIndexTask = Task.detached(priority: .utility) { [weak self] in
             await previous?.value
             guard !Task.isCancelled else { return }
@@ -1287,6 +1318,40 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 }
             }
         }
+    }
+
+    public func rebuildWorkspaceIndex() {
+        guard contentMode == .workspace,
+              let root = workspaceController.rootNode?.path,
+              SettingsManager.shared.deepWorkspaceSearch else {
+            return
+        }
+        workspaceIndexTask?.cancel()
+        WorkspaceIndex.shared.removeWorkspaceCache(forRoot: root)
+        AppLogger.shared.log(.workspace, "Rebuilding workspace search index from scratch")
+        updateWorkspaceIndex(rootPath: root, reload: true)
+    }
+
+    public func cancelWorkspaceIndexing() {
+        workspaceIndexTask?.cancel()
+        workspaceIndexTask = nil
+        indexingWorkspaceRoot = nil
+        let root = contentMode == .workspace ? workspaceController.rootNode?.path : nil
+        WorkspaceIndex.shared.cancelActiveIndexing(workspaceRoot: root)
+        AppLogger.shared.log(.workspace, "Stopped workspace search indexing")
+    }
+
+    public func clearWorkspaceIndexCache() {
+        workspaceIndexTask?.cancel()
+        workspaceIndexTask = nil
+        indexingWorkspaceRoot = nil
+        indexedWorkspaceRoot = nil
+        let root = contentMode == .workspace ? workspaceController.rootNode?.path : nil
+        WorkspaceIndex.shared.clearAllCaches(
+            workspaceRoot: root,
+            isEnabled: SettingsManager.shared.deepWorkspaceSearch
+        )
+        AppLogger.shared.log(.workspace, "Cleared workspace search index cache")
     }
 
     private func saveWorkspaceSession(root: String?) {

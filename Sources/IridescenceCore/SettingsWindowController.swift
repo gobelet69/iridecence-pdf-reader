@@ -353,6 +353,70 @@ private final class MonochromeActionButton: NSButton {
     }
 }
 
+/// Monochrome capsule progress bar matching the Reader/Settings hairline aesthetic.
+@MainActor
+private final class MonochromeProgressBar: NSView {
+    var progress: Double = 0 {
+        didSet {
+            let clamped = min(max(progress, 0.0), 1.0)
+            if progress != clamped { progress = clamped }
+            setAccessibilityValue(Int(round(progress * 100.0)))
+            needsDisplay = true
+        }
+    }
+
+    var isIndeterminate: Bool = false {
+        didSet {
+            if oldValue != isIndeterminate { needsDisplay = true }
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.progressIndicator)
+        setAccessibilityValue(0)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 6.0)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
+        let trackRect = bounds.insetBy(dx: pixel / 2, dy: pixel / 2)
+        guard trackRect.width > 4, trackRect.height >= 2 else { return }
+
+        let radius = trackRect.height / 2
+        let trackPath = NSBezierPath(roundedRect: trackRect, xRadius: radius, yRadius: radius)
+        ReaderAppearance.railBezel.setFill()
+        trackPath.fill()
+        ReaderAppearance.hairline.setStroke()
+        trackPath.lineWidth = pixel
+        trackPath.stroke()
+
+        let innerRect = trackRect.insetBy(dx: 1.0, dy: 1.0)
+        guard innerRect.width > 2, innerRect.height > 1 else { return }
+        let innerRadius = innerRect.height / 2
+
+        if isIndeterminate {
+            let barWidth = max(innerRect.height * 2, innerRect.width * 0.32)
+            let barX = innerRect.minX + (innerRect.width - barWidth) * 0.5
+            let barRect = NSRect(x: barX, y: innerRect.minY, width: barWidth, height: innerRect.height)
+            NSColor.labelColor.withAlphaComponent(0.45).setFill()
+            NSBezierPath(roundedRect: barRect, xRadius: innerRadius, yRadius: innerRadius).fill()
+        } else if progress > 0 {
+            let fillWidth = min(innerRect.width, max(innerRect.height, innerRect.width * progress))
+            let fillRect = NSRect(x: innerRect.minX, y: innerRect.minY, width: fillWidth, height: innerRect.height)
+            NSColor.labelColor.withAlphaComponent(0.55).setFill()
+            NSBezierPath(roundedRect: fillRect, xRadius: innerRadius, yRadius: innerRadius).fill()
+        }
+    }
+}
+
 /// Rounded dark graphite surface card grouping related settings rows with 1px hairline borders.
 @MainActor
 private final class SettingsCardView: NSView {
@@ -463,16 +527,30 @@ private final class SettingsFooterView: NSView {
 
 // MARK: - SettingsWindowController
 
-/// Native 6-tab macOS Settings window (`General`, `Reading`, `Workspace`, `Appearance`, `Advanced`, `Updates`)
+/// Native 7-tab macOS Settings window (`General`, `Reading`, `Workspace`, `Index`, `Appearance`, `Advanced`, `Updates`)
 /// styled with the Iridescence monochrome graphite design system, live `SettingsManager` synchronization, and `Restore Defaults`.
 @MainActor
 public final class SettingsWindowController: NSObject {
+    public enum SettingsTab: Int, CaseIterable, Sendable {
+        case general = 0
+        case reading = 1
+        case workspace = 2
+        case index = 3
+        case appearance = 4
+        case advanced = 5
+        case updates = 6
+    }
+
     public static let shared = SettingsWindowController()
 
     public private(set) var window: NSWindow?
     public private(set) var activeTabIndex: Int = 0
     public var onSettingsChanged: (() -> Void)?
     public var onIndexingChanged: (() -> Void)?
+    public var activeWorkspaceRootProvider: (() -> String?)?
+    public var onRebuildIndexRequested: (() -> Void)?
+    public var onCancelIndexRequested: (() -> Void)?
+    public var onClearIndexCacheRequested: (() -> Void)?
 
     private var tabButtons: [SettingsTabButton] = []
     private var tabPanes: [NSView] = []
@@ -494,6 +572,19 @@ public final class SettingsWindowController: NSObject {
     private var chkRestoreWorkspaceDocument: NSButton?
     private var chkRestoreWorkspaceTabs: NSButton?
 
+    // Index tab controls
+    private var lblIndexStatus: NSTextField?
+    private var badgeIndexPhase: MetadataBadge?
+    private var progressIndexBar: MonochromeProgressBar?
+    private var lblIndexDetail: NSTextField?
+    private var lblIndexMetrics: NSTextField?
+    private var lblIndexSecondaryMetrics: NSTextField?
+    private var btnRebuildIndex: MonochromeActionButton?
+    private var btnClearIndexCache: MonochromeActionButton?
+    private var segIndexEngine: MonochromeSegmentedControl?
+    private var segIndexSpeed: MonochromeSegmentedControl?
+    private var segIndexMaxSize: MonochromeSegmentedControl?
+
     private var segAppearance: MonochromeSegmentedControl?
 
     private var chkAutoCopyOcr: NSButton?
@@ -506,7 +597,7 @@ public final class SettingsWindowController: NSObject {
     private var btnCheckForUpdates: MonochromeActionButton?
     private var chkAutoCheckUpdates: NSButton?
     private var chkPrereleaseUpdates: NSButton?
-    private var isObservingUpdates = false
+    private var isObservingState = false
 
     private static let lastCheckDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -530,6 +621,7 @@ public final class SettingsWindowController: NSObject {
         if let idx = tabIndex {
             selectTab(index: idx)
         }
+        WorkspaceIndex.shared.refreshCacheMetrics(workspaceRoot: activeWorkspaceRootProvider?())
         syncControlsFromSettings()
         if let win = window {
             WindowGeometry.sanitizeWindow(win, kind: .utility)
@@ -538,7 +630,7 @@ public final class SettingsWindowController: NSObject {
     }
 
     private func buildWindow() {
-        let rect = NSRect(x: 0, y: 0, width: 640, height: 468)
+        let rect = NSRect(x: 0, y: 0, width: 680, height: 596)
         let win = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -558,7 +650,7 @@ public final class SettingsWindowController: NSObject {
         rootEffect.state = .followsWindowActiveState
         rootEffect.autoresizingMask = [.width, .height]
 
-        // Top tab bar with 6 equal icon-above-label pills
+        // Top tab bar with 7 equal icon-above-label pills
         let tabBar = NSStackView()
         tabBar.orientation = .horizontal
         tabBar.distribution = .fillEqually
@@ -569,6 +661,7 @@ public final class SettingsWindowController: NSObject {
             ("General", "gearshape"),
             ("Reading", "book"),
             ("Workspace", "folder"),
+            ("Index", "doc.text.magnifyingglass"),
             ("Appearance", "paintbrush"),
             ("Advanced", "slider.horizontal.3"),
             ("Updates", "arrow.triangle.2.circlepath")
@@ -590,7 +683,7 @@ public final class SettingsWindowController: NSObject {
             btn.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
                 btn.heightAnchor.constraint(equalToConstant: 54.0),
-                btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 88.0)
+                btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 80.0)
             ])
             tabButtons.append(btn)
             tabBar.addArrangedSubview(btn)
@@ -626,6 +719,7 @@ public final class SettingsWindowController: NSObject {
             buildGeneralPane(),
             buildReadingPane(),
             buildWorkspacePane(),
+            buildIndexPane(),
             buildAppearancePane(),
             buildAdvancedPane(),
             buildUpdatesPane()
@@ -635,7 +729,7 @@ public final class SettingsWindowController: NSObject {
             pane.translatesAutoresizingMaskIntoConstraints = false
             contentHost.addSubview(pane)
             NSLayoutConstraint.activate([
-                pane.topAnchor.constraint(equalTo: contentHost.topAnchor, constant: 20.0),
+                pane.topAnchor.constraint(equalTo: contentHost.topAnchor, constant: 18.0),
                 pane.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor, constant: 24.0),
                 pane.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor, constant: -24.0),
                 pane.bottomAnchor.constraint(lessThanOrEqualTo: contentHost.bottomAnchor, constant: -14.0)
@@ -650,6 +744,8 @@ public final class SettingsWindowController: NSObject {
         NSLayoutConstraint.activate([
             tabBar.topAnchor.constraint(equalTo: rootEffect.topAnchor, constant: 42.0),
             tabBar.centerXAnchor.constraint(equalTo: rootEffect.centerXAnchor),
+            tabBar.leadingAnchor.constraint(greaterThanOrEqualTo: rootEffect.leadingAnchor, constant: 20.0),
+            tabBar.trailingAnchor.constraint(lessThanOrEqualTo: rootEffect.trailingAnchor, constant: -20.0),
 
             divider.topAnchor.constraint(equalTo: tabBar.bottomAnchor, constant: 10.0),
             divider.leadingAnchor.constraint(equalTo: rootEffect.leadingAnchor),
@@ -675,13 +771,19 @@ public final class SettingsWindowController: NSObject {
 
         win.contentView = rootEffect
         self.window = win
-        if !isObservingUpdates {
-            isObservingUpdates = true
+        if !isObservingState {
+            isObservingState = true
             NotificationCenter.default.addObserver(
                 self,
                 selector: #selector(updateStateDidChange(_:)),
                 name: .iridescenceUpdateStateDidChange,
                 object: SoftwareUpdateManager.shared
+            )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(indexStateDidChange(_:)),
+                name: .iridescenceIndexStateDidChange,
+                object: WorkspaceIndex.shared
             )
         }
         selectTab(index: 0)
@@ -699,6 +801,10 @@ public final class SettingsWindowController: NSObject {
             btn.font = .systemFont(ofSize: 11.0, weight: selected ? .semibold : .medium)
             btn.isSelectedTab = selected
             btn.setAccessibilityValue(selected ? 1 : 0)
+        }
+        if clamped == SettingsTab.index.rawValue {
+            WorkspaceIndex.shared.refreshCacheMetrics(workspaceRoot: activeWorkspaceRootProvider?())
+            syncIndexControls()
         }
     }
 
@@ -852,17 +958,15 @@ public final class SettingsWindowController: NSObject {
 
     private func buildWorkspacePane() -> NSView {
         let stack = makePaneStack()
-        stack.addArrangedSubview(makeSectionHeader("Workspace Explorer & Indexing"))
+        stack.addArrangedSubview(makeSectionHeader("Workspace Explorer"))
 
         let r1 = makeToggleRow("Automatically reveal active PDF in Workspace sidebar")
         let r2 = makeToggleRow("Show hidden files and dot-directories in Explorer")
-        let r3 = makeToggleRow("Index workspace PDFs for text search")
 
         chkAutoReveal = r1.button
         chkShowHidden = r2.button
-        chkDeepSearch = r3.button
 
-        let explorerCard = makeCard(rows: [r1.row, r2.row, r3.row])
+        let explorerCard = makeCard(rows: [r1.row, r2.row])
         stack.addArrangedSubview(explorerCard)
         explorerCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
@@ -878,7 +982,171 @@ public final class SettingsWindowController: NSObject {
         stack.addArrangedSubview(sessionCard)
         sessionCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        stack.addArrangedSubview(makeDescriptionLabel("Search results appear as PDFs are indexed in the background."))
+        stack.addArrangedSubview(makeDescriptionLabel("Workspace full-text indexing, live progress, and cache controls can be configured in Index."))
+        return stack
+    }
+
+    private func buildIndexPane() -> NSView {
+        let stack = makePaneStack()
+        stack.addArrangedSubview(makeSectionHeader("Workspace Search Index"))
+
+        // Row 1: Live indexing status, phase badge, progress bar, and detail line
+        let statusRow = NSView()
+        statusRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let statusLbl = NSTextField(labelWithString: "No workspace open")
+        statusLbl.font = .systemFont(ofSize: 13.0, weight: .regular)
+        statusLbl.textColor = .labelColor
+        statusLbl.lineBreakMode = .byTruncatingTail
+        statusLbl.setAccessibilityIdentifier("settings.index.status")
+        statusLbl.translatesAutoresizingMaskIntoConstraints = false
+        lblIndexStatus = statusLbl
+
+        let phaseBadge = MetadataBadge(text: "Idle", style: .neutral, showsBackground: false, showsBorder: true)
+        phaseBadge.setAccessibilityIdentifier("settings.index.badge")
+        badgeIndexPhase = phaseBadge
+
+        let progressBar = MonochromeProgressBar(frame: .zero)
+        progressBar.setAccessibilityIdentifier("settings.index.progress")
+        progressBar.translatesAutoresizingMaskIntoConstraints = false
+        progressIndexBar = progressBar
+
+        let detailLbl = NSTextField(labelWithString: "Open a workspace folder to index PDFs for full-text search.")
+        detailLbl.font = .systemFont(ofSize: 11.5, weight: .regular)
+        detailLbl.textColor = .tertiaryLabelColor
+        detailLbl.lineBreakMode = .byTruncatingMiddle
+        detailLbl.setAccessibilityIdentifier("settings.index.detail")
+        detailLbl.translatesAutoresizingMaskIntoConstraints = false
+        lblIndexDetail = detailLbl
+
+        statusRow.addSubview(statusLbl)
+        statusRow.addSubview(phaseBadge)
+        statusRow.addSubview(progressBar)
+        statusRow.addSubview(detailLbl)
+
+        NSLayoutConstraint.activate([
+            statusRow.heightAnchor.constraint(equalToConstant: 72.0),
+
+            statusLbl.topAnchor.constraint(equalTo: statusRow.topAnchor, constant: 10.0),
+            statusLbl.leadingAnchor.constraint(equalTo: statusRow.leadingAnchor, constant: 14.0),
+            statusLbl.trailingAnchor.constraint(lessThanOrEqualTo: phaseBadge.leadingAnchor, constant: -10.0),
+
+            phaseBadge.centerYAnchor.constraint(equalTo: statusLbl.centerYAnchor),
+            phaseBadge.trailingAnchor.constraint(equalTo: statusRow.trailingAnchor, constant: -14.0),
+
+            progressBar.topAnchor.constraint(equalTo: statusLbl.bottomAnchor, constant: 9.0),
+            progressBar.leadingAnchor.constraint(equalTo: statusRow.leadingAnchor, constant: 14.0),
+            progressBar.trailingAnchor.constraint(equalTo: statusRow.trailingAnchor, constant: -14.0),
+            progressBar.heightAnchor.constraint(equalToConstant: 6.0),
+
+            detailLbl.topAnchor.constraint(equalTo: progressBar.bottomAnchor, constant: 7.0),
+            detailLbl.leadingAnchor.constraint(equalTo: statusRow.leadingAnchor, constant: 14.0),
+            detailLbl.trailingAnchor.constraint(equalTo: statusRow.trailingAnchor, constant: -14.0)
+        ])
+
+        // Row 2: Metrics summary + Rebuild / Stop and Clear Cache buttons
+        let actionsRow = NSView()
+        actionsRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let metricsLbl = NSTextField(labelWithString: "0 docs · 0 pages · 0 bytes cache")
+        metricsLbl.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
+        metricsLbl.textColor = .secondaryLabelColor
+        metricsLbl.lineBreakMode = .byTruncatingTail
+        metricsLbl.setAccessibilityIdentifier("settings.index.metrics")
+        lblIndexMetrics = metricsLbl
+
+        let secondaryLbl = NSTextField(labelWithString: "Total cache on disk: 0 bytes")
+        secondaryLbl.font = .systemFont(ofSize: 11.0, weight: .regular)
+        secondaryLbl.textColor = .tertiaryLabelColor
+        secondaryLbl.lineBreakMode = .byTruncatingTail
+        secondaryLbl.setAccessibilityIdentifier("settings.index.secondaryMetrics")
+        lblIndexSecondaryMetrics = secondaryLbl
+
+        let metricsStack = NSStackView(views: [metricsLbl, secondaryLbl])
+        metricsStack.orientation = .vertical
+        metricsStack.alignment = .leading
+        metricsStack.spacing = 2.0
+        metricsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let rebuildBtn = MonochromeActionButton(
+            title: "Rebuild Index",
+            target: self,
+            action: #selector(rebuildOrStopIndexClicked(_:))
+        )
+        rebuildBtn.setAccessibilityIdentifier("settings.index.rebuildButton")
+        rebuildBtn.setAccessibilityLabel("Rebuild Index")
+        btnRebuildIndex = rebuildBtn
+
+        let clearBtn = MonochromeActionButton(
+            title: "Clear Cache",
+            target: self,
+            action: #selector(clearIndexCacheClicked(_:))
+        )
+        clearBtn.setAccessibilityIdentifier("settings.index.clearCacheButton")
+        clearBtn.setAccessibilityLabel("Clear Cache")
+        btnClearIndexCache = clearBtn
+
+        let buttonsStack = NSStackView(views: [rebuildBtn, clearBtn])
+        buttonsStack.orientation = .horizontal
+        buttonsStack.alignment = .centerY
+        buttonsStack.spacing = 8.0
+        buttonsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        actionsRow.addSubview(metricsStack)
+        actionsRow.addSubview(buttonsStack)
+
+        NSLayoutConstraint.activate([
+            actionsRow.heightAnchor.constraint(equalToConstant: 52.0),
+            metricsStack.leadingAnchor.constraint(equalTo: actionsRow.leadingAnchor, constant: 14.0),
+            metricsStack.trailingAnchor.constraint(lessThanOrEqualTo: buttonsStack.leadingAnchor, constant: -12.0),
+            metricsStack.centerYAnchor.constraint(equalTo: actionsRow.centerYAnchor),
+            buttonsStack.trailingAnchor.constraint(equalTo: actionsRow.trailingAnchor, constant: -14.0),
+            buttonsStack.centerYAnchor.constraint(equalTo: actionsRow.centerYAnchor)
+        ])
+
+        let statusCard = makeCard(rows: [statusRow, actionsRow])
+        stack.addArrangedSubview(statusCard)
+        statusCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        stack.setCustomSpacing(14.0, after: statusCard)
+        stack.addArrangedSubview(makeSectionHeader("Indexing Parameters"))
+
+        let rEnabled = makeToggleRow("Index workspace PDFs for text search")
+        rEnabled.button.setAccessibilityIdentifier("settings.index.enabled")
+        chkDeepSearch = rEnabled.button
+
+        let segEngine = MonochromeSegmentedControl(
+            labels: ["Auto", "Helper", "In-Process"],
+            target: self,
+            action: #selector(settingChanged(_:))
+        )
+        segEngine.setAccessibilityIdentifier("settings.index.engine")
+        segIndexEngine = segEngine
+        let engineRow = makeControlRow("Indexing Engine", control: segEngine)
+
+        let segSpeed = MonochromeSegmentedControl(
+            labels: ["Adaptive", "Eco", "Balanced", "Max"],
+            target: self,
+            action: #selector(settingChanged(_:))
+        )
+        segSpeed.setAccessibilityIdentifier("settings.index.speed")
+        segIndexSpeed = segSpeed
+        let speedRow = makeControlRow("Indexing Speed", control: segSpeed)
+
+        let segMaxSize = MonochromeSegmentedControl(
+            labels: ["Unlimited", "25 MB", "100 MB", "250 MB"],
+            target: self,
+            action: #selector(settingChanged(_:))
+        )
+        segMaxSize.setAccessibilityIdentifier("settings.index.maxSize")
+        segIndexMaxSize = segMaxSize
+        let maxSizeRow = makeControlRow("Max File Size", control: segMaxSize)
+
+        let paramsCard = makeCard(rows: [rEnabled.row, engineRow, speedRow, maxSizeRow])
+        stack.addArrangedSubview(paramsCard)
+        paramsCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        stack.addArrangedSubview(makeDescriptionLabel("Indexes run in the background and skip iCloud-only files without triggering downloads. Engine and speed settings apply on the next indexing pass."))
         return stack
     }
 
@@ -904,12 +1172,12 @@ public final class SettingsWindowController: NSObject {
         let rOcr = makeToggleRow("Automatically copy extracted OCR text to clipboard")
         chkAutoCopyOcr = rOcr.button
 
-        let clearCacheBtn = MonochromeActionButton(
-            title: "Clear Cache",
+        let openIndexBtn = MonochromeActionButton(
+            title: "Open Index Settings…",
             target: self,
-            action: #selector(clearIndexCacheClicked(_:))
+            action: #selector(openIndexTabClicked(_:))
         )
-        let cacheRow = makeControlRow("Workspace Search Index Cache", control: clearCacheBtn)
+        let cacheRow = makeControlRow("Workspace Search Index", control: openIndexBtn)
 
         let card = makeCard(rows: [rOcr.row, cacheRow])
         stack.addArrangedSubview(card)
@@ -1044,7 +1312,168 @@ public final class SettingsWindowController: NSObject {
 
         segAppearance?.selectedSegment = s.appearanceMode
         chkAutoCopyOcr?.state = s.autoCopyOcr ? .on : .off
+        syncIndexControls()
         syncUpdateControls()
+    }
+
+    public func syncIndexControls() {
+        let s = SettingsManager.shared
+        let enabled = s.deepWorkspaceSearch
+        chkDeepSearch?.state = enabled ? .on : .off
+        segIndexEngine?.selectedSegment = s.indexingEngineMode
+        segIndexSpeed?.selectedSegment = s.indexingPerformanceMode
+        segIndexMaxSize?.selectedSegment = Self.maxSizeSegmentIndex(forMB: s.indexMaxFileSizeMB)
+
+        segIndexEngine?.isEnabled = enabled
+        segIndexSpeed?.isEnabled = enabled
+        segIndexMaxSize?.isEnabled = enabled
+
+        let snap = WorkspaceIndex.shared.snapshot
+        let activeRoot = activeWorkspaceRootProvider?() ?? snap.workspaceRoot
+        let rootName = activeRoot.map { UIConstants.fastLastPathComponent($0) }
+
+        let statusText: String
+        let badgeText: String
+        let badgeStyle: MetadataBadge.Style
+        var progressValue = snap.progressFraction
+        var indeterminate = false
+
+        if !enabled {
+            statusText = "Workspace indexing is disabled"
+            badgeText = "Disabled"
+            badgeStyle = .neutral
+            progressValue = 0.0
+        } else {
+            switch snap.phase {
+            case .disabled:
+                statusText = "Workspace indexing is disabled"
+                badgeText = "Disabled"
+                badgeStyle = .neutral
+                progressValue = 0.0
+            case .idle:
+                statusText = activeRoot == nil ? "No workspace open" : "Ready to index"
+                badgeText = "Idle"
+                badgeStyle = .neutral
+                progressValue = 0.0
+            case .scanning:
+                statusText = "Scanning workspace PDFs…"
+                badgeText = "Scanning"
+                badgeStyle = .neutral
+                indeterminate = true
+            case .loadingCache:
+                statusText = "Loading index cache…"
+                badgeText = "Loading"
+                badgeStyle = .neutral
+                indeterminate = snap.totalFiles == 0
+            case .indexing:
+                if snap.totalFiles > 0 {
+                    let pct = Int(round(snap.progressFraction * 100.0))
+                    statusText = "Indexing \(snap.processedFiles) of \(snap.totalFiles) PDFs (\(pct)%)"
+                } else {
+                    statusText = "Indexing workspace PDFs…"
+                    indeterminate = true
+                }
+                badgeText = snap.engine == .helper ? "Helper" : "Indexing"
+                badgeStyle = .neutral
+            case .finalizing:
+                statusText = "Finalizing memory-mapped index…"
+                badgeText = "Finalizing"
+                badgeStyle = .neutral
+                progressValue = 1.0
+            case .ready:
+                if let rootName, !rootName.isEmpty {
+                    statusText = "\(rootName) indexed"
+                } else {
+                    statusText = "Workspace indexed"
+                }
+                badgeText = "Ready"
+                badgeStyle = .neutral
+                progressValue = snap.totalFiles > 0 ? 1.0 : 0.0
+            case .cancelled:
+                statusText = "Indexing stopped"
+                badgeText = "Stopped"
+                badgeStyle = .neutral
+            case .failed:
+                statusText = snap.errorMessage ?? "Indexing failed"
+                badgeText = "Error"
+                badgeStyle = .error
+            }
+        }
+
+        lblIndexStatus?.stringValue = statusText
+        badgeIndexPhase?.style = badgeStyle
+        badgeIndexPhase?.stringValue = badgeText
+        progressIndexBar?.isIndeterminate = indeterminate
+        progressIndexBar?.progress = progressValue
+
+        var detailParts: [String] = []
+        if snap.isBusy, let fileName = snap.currentFileName, !fileName.isEmpty {
+            detailParts.append("Current: \(fileName)")
+        } else if let rootName, !rootName.isEmpty {
+            detailParts.append("Workspace: \(rootName)")
+        } else {
+            detailParts.append("Open a workspace folder to index PDFs for full-text search.")
+        }
+        if snap.phase == .ready {
+            detailParts.append("Engine: \(snap.engine.displayName)")
+            if let completedAt = snap.lastCompletedAt {
+                detailParts.append("Last indexed: \(Self.lastCheckDateFormatter.string(from: completedAt))")
+            }
+        }
+        lblIndexDetail?.stringValue = detailParts.joined(separator: " · ")
+
+        let wsCacheStr = Self.formatByteCount(snap.workspaceCacheBytes)
+        lblIndexMetrics?.stringValue = "\(snap.indexedDocuments) docs · \(snap.indexedPages) pages · \(wsCacheStr) cache"
+
+        var secondaryParts: [String] = ["Total cache on disk: \(Self.formatByteCount(snap.totalCacheBytes))"]
+        if snap.cachedFiles > 0 || snap.parsedFiles > 0 {
+            secondaryParts.append("\(snap.cachedFiles) cached, \(snap.parsedFiles) parsed")
+        }
+        if snap.skippedCloudFiles > 0 {
+            secondaryParts.append("\(snap.skippedCloudFiles) iCloud skipped")
+        }
+        if snap.skippedOversizedFiles > 0 {
+            secondaryParts.append("\(snap.skippedOversizedFiles) oversized skipped")
+        }
+        lblIndexSecondaryMetrics?.stringValue = secondaryParts.joined(separator: " · ")
+
+        if snap.isBusy {
+            btnRebuildIndex?.title = "Stop"
+            btnRebuildIndex?.setAccessibilityLabel("Stop Indexing")
+            btnRebuildIndex?.isEnabled = true
+        } else {
+            btnRebuildIndex?.title = "Rebuild Index"
+            btnRebuildIndex?.setAccessibilityLabel("Rebuild Index")
+            btnRebuildIndex?.isEnabled = enabled && activeRoot != nil
+        }
+        btnRebuildIndex?.invalidateIntrinsicContentSize()
+        btnRebuildIndex?.needsLayout = true
+        btnRebuildIndex?.needsDisplay = true
+
+        btnClearIndexCache?.isEnabled = !snap.isBusy
+    }
+
+    private static func formatByteCount(_ bytes: UInt64) -> String {
+        if bytes == 0 { return "0 bytes" }
+        return ByteCountFormatter.string(fromByteCount: Int64(min(bytes, UInt64(Int64.max))), countStyle: .file)
+    }
+
+    private static func maxSizeSegmentIndex(forMB mb: Int) -> Int {
+        switch mb {
+        case 25: return 1
+        case 100: return 2
+        case 250: return 3
+        default: return 0
+        }
+    }
+
+    private static func maxSizeMB(forSegment index: Int) -> Int {
+        switch index {
+        case 1: return 25
+        case 2: return 100
+        case 3: return 250
+        default: return 0
+        }
     }
 
     public func syncUpdateControls() {
@@ -1069,6 +1498,27 @@ public final class SettingsWindowController: NSObject {
         syncUpdateControls()
     }
 
+    @objc private func indexStateDidChange(_ notification: Notification) {
+        syncIndexControls()
+    }
+
+    @objc private func openIndexTabClicked(_ sender: Any?) {
+        selectTab(index: SettingsTab.index.rawValue)
+    }
+
+    @objc private func rebuildOrStopIndexClicked(_ sender: Any?) {
+        if WorkspaceIndex.shared.snapshot.isBusy {
+            if let onCancelIndexRequested {
+                onCancelIndexRequested()
+            } else {
+                WorkspaceIndex.shared.cancelActiveIndexing(workspaceRoot: activeWorkspaceRootProvider?())
+            }
+        } else {
+            onRebuildIndexRequested?()
+        }
+        syncIndexControls()
+    }
+
     @objc private func checkForUpdatesClicked(_ sender: Any?) {
         SoftwareUpdateManager.shared.checkForUpdates(sender)
     }
@@ -1089,6 +1539,7 @@ public final class SettingsWindowController: NSObject {
     @objc private func settingChanged(_ sender: Any?) {
         let s = SettingsManager.shared
         let previousIndexing = s.deepWorkspaceSearch
+        let previousMaxSize = s.indexMaxFileSizeMB
         if let c = chkRestoreSession { s.restoreSession = (c.state == .on) }
         if let c = chkRememberRecents { s.rememberRecents = (c.state == .on) }
         if let c = chkReopenClosed { s.reopenClosedTabs = (c.state == .on) }
@@ -1102,6 +1553,9 @@ public final class SettingsWindowController: NSObject {
         if let c = chkAutoReveal { s.autoRevealSidebar = (c.state == .on) }
         if let c = chkShowHidden { s.showHiddenFiles = (c.state == .on) }
         if let c = chkDeepSearch { s.deepWorkspaceSearch = (c.state == .on) }
+        if let seg = segIndexEngine, seg.selectedSegment >= 0 { s.indexingEngineMode = seg.selectedSegment }
+        if let seg = segIndexSpeed, seg.selectedSegment >= 0 { s.indexingPerformanceMode = seg.selectedSegment }
+        if let seg = segIndexMaxSize, seg.selectedSegment >= 0 { s.indexMaxFileSizeMB = Self.maxSizeMB(forSegment: seg.selectedSegment) }
         if let c = chkRestoreWorkspaceDocument { s.restoreWorkspaceDocument = (c.state == .on) }
         if let c = chkRestoreWorkspaceTabs { s.restoreWorkspaceTabs = (c.state == .on) }
 
@@ -1110,24 +1564,36 @@ public final class SettingsWindowController: NSObject {
 
         s.applySavedAppearance()
         onSettingsChanged?()
-        if previousIndexing != s.deepWorkspaceSearch { onIndexingChanged?() }
+        if previousIndexing != s.deepWorkspaceSearch || previousMaxSize != s.indexMaxFileSizeMB {
+            onIndexingChanged?()
+        }
+        syncIndexControls()
     }
 
     @objc private func restoreDefaultsClicked(_ sender: Any?) {
         let previousIndexing = SettingsManager.shared.deepWorkspaceSearch
+        let previousMaxSize = SettingsManager.shared.indexMaxFileSizeMB
         SettingsManager.shared.restoreAllDefaults()
         SettingsManager.shared.applySavedAppearance()
         SoftwareUpdateManager.shared.resetPreferencesToDefaults()
         syncControlsFromSettings()
         onSettingsChanged?()
-        if previousIndexing != SettingsManager.shared.deepWorkspaceSearch { onIndexingChanged?() }
+        if previousIndexing != SettingsManager.shared.deepWorkspaceSearch || previousMaxSize != SettingsManager.shared.indexMaxFileSizeMB {
+            onIndexingChanged?()
+        }
     }
 
     @objc private func clearIndexCacheClicked(_ sender: Any?) {
-        WorkspaceIndex.shared.clear()
-        try? FileManager.default.removeItem(at: WorkspaceIndex.defaultCacheURL())
-        try? FileManager.default.removeItem(at: WorkspaceIndex.workspaceCacheDirectory())
-        AppLogger.shared.log(.workspace, "Cleared workspace search index cache")
-        onIndexingChanged?()
+        if let onClearIndexCacheRequested {
+            onClearIndexCacheRequested()
+        } else {
+            WorkspaceIndex.shared.clearAllCaches(
+                workspaceRoot: activeWorkspaceRootProvider?(),
+                isEnabled: SettingsManager.shared.deepWorkspaceSearch
+            )
+            AppLogger.shared.log(.workspace, "Cleared workspace search index cache")
+            onIndexingChanged?()
+        }
+        syncIndexControls()
     }
 }

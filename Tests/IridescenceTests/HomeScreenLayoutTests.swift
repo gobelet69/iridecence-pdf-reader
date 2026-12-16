@@ -416,7 +416,7 @@ final class HomeScreenLayoutTests: XCTestCase {
         window.orderOut(nil)
         defer { window.close() }
         let content = try XCTUnwrap(window.contentView)
-        for index in 0..<5 {
+        for index in 0..<SettingsWindowController.SettingsTab.allCases.count {
             let tab = try XCTUnwrap(findButton("settings.tab.\(index)", in: content))
             tab.performClick(nil)
             XCTAssertEqual(controller.activeTabIndex, index)

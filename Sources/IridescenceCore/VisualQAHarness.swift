@@ -323,7 +323,7 @@ public enum VisualQAHarness {
             }
         }
 
-        // 20. Settings Window (General, Reading, Updates)
+        // 20. Settings Window (General, Reading, Index, Updates)
         SettingsWindowController.shared.showWindow(tabIndex: 0)
         pumpRunLoop(0.18)
         if let setWin = SettingsWindowController.shared.window {
@@ -331,7 +331,10 @@ public enum VisualQAHarness {
             SettingsWindowController.shared.selectTab(index: 1)
             pumpRunLoop(0.15)
             captureWindowToPNG(setWin, outPath: "\(outDir)/20b-settings-reading.png")
-            SettingsWindowController.shared.selectTab(index: 5)
+            SettingsWindowController.shared.selectTab(index: SettingsWindowController.SettingsTab.index.rawValue)
+            pumpRunLoop(0.15)
+            captureWindowToPNG(setWin, outPath: "\(outDir)/20d-settings-index.png")
+            SettingsWindowController.shared.selectTab(index: SettingsWindowController.SettingsTab.updates.rawValue)
             pumpRunLoop(0.15)
             captureWindowToPNG(setWin, outPath: "\(outDir)/20c-settings-updates.png")
             setWin.orderOut(nil)
