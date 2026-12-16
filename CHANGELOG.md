@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.0-beta.1] - 2026-12-16
+
+- **Extreme III Adaptive Engine**: Dynamic Apple Silicon capability detection (`HardwareCapabilities`, `AdaptiveResourcePolicy`) scaling tab budgets, thumbnail caches, and indexing concurrency across 8–64+ GB Macs (macOS 26+, portable ARM64).
+- **Native C11 + NEON Workspace Index**: Zero-copy `mmap` `IRIDX1` storage with 256-bit bigram Bloom filters, bulk `getattrlistbulk` directory scanning, and event-driven out-of-process `IridescenceIndexer` helper bundled inside `Contents/Helpers/IridescenceIndexer`.
+- **UI Fluidity & Memory Efficiency**: In-place `TabBarView` pill reuse (`-95%` ProMotion tab-switch hitches), protected active-tab eviction, reusable grayscale `CVPixelBuffer` OCR pipeline, prewarmed/reused async `NSOpenPanel` for responsive PDF/folder opening, and `PDFDestination` navigation.
+- **Updates & UI Parity**: Includes all `v2.6.x` monochrome graphite UI refinements and Sparkle 2 (`2.11.0`) software updates with `prerelease` channel support.
+
 ## [2.6.2] - 2026-12-16
 
 - Fixed the **Receive pre-release updates** toggle in Settings → Updates being immediately reset by synchronous state sync when toggled.

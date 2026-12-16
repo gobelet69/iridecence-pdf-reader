@@ -7,7 +7,7 @@ source "$SCRIPT_DIR/scripts/updates/common.sh"
 
 PROFILE="${PROFILE:-release}"
 BUILD_DIR="${BUILD_DIR:-/tmp/iridescence-pdf-reader-build}"
-APP_VERSION="${APP_VERSION:-2.6.2}"
+APP_VERSION="${APP_VERSION:-3.0.0-beta.1}"
 APP_BUILD="${APP_BUILD:-$(semver_to_build_number "$APP_VERSION")}"
 CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:--}"
 SPARKLE_PUBLIC_ED_KEY="${SPARKLE_PUBLIC_ED_KEY:-}"
@@ -84,6 +84,22 @@ if [ ! -x "$BIN_PATH" ]; then
     exit 1
 fi
 
+INDEXER_CONFIG="release"
+if [ "$XCODE_CONFIG" = "Debug" ]; then
+    INDEXER_CONFIG="debug"
+fi
+echo "Building IridescenceIndexer helper (${INDEXER_CONFIG}, arm64) via SwiftPM..."
+swift build -c "$INDEXER_CONFIG" \
+    --package-path "$SCRIPT_DIR" \
+    --scratch-path "$BUILD_DIR/spm-indexer" \
+    --product IridescenceIndexer
+
+INDEXER_PATH="$BUILD_DIR/spm-indexer/${INDEXER_CONFIG}/IridescenceIndexer"
+if [ ! -x "$INDEXER_PATH" ]; then
+    echo "ERROR: Built IridescenceIndexer helper not found at $INDEXER_PATH" >&2
+    exit 1
+fi
+
 SPARKLE_SRC=""
 for candidate in \
     "$BUILD_DIR/${XCODE_CONFIG}/Sparkle.framework" \
@@ -101,12 +117,19 @@ if [ -z "$SPARKLE_SRC" ]; then
 fi
 
 echo "Creating App Bundle structure ($APP_BUNDLE)..."
-rm -rf "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Frameworks"
-mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Frameworks" "$APP_BUNDLE/Contents/Resources"
+rm -rf "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Frameworks" "$APP_BUNDLE/Contents/Helpers"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Frameworks" "$APP_BUNDLE/Contents/Helpers" "$APP_BUNDLE/Contents/Resources"
 
 echo "Copying native Swift binary ($BIN_PATH)..."
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/Iridescence"
 chmod +x "$APP_BUNDLE/Contents/MacOS/Iridescence"
+
+echo "Copying IridescenceIndexer helper ($INDEXER_PATH)..."
+cp "$INDEXER_PATH" "$APP_BUNDLE/Contents/Helpers/IridescenceIndexer"
+chmod +x "$APP_BUNDLE/Contents/Helpers/IridescenceIndexer"
+if [ "$XCODE_CONFIG" != "Debug" ]; then
+    strip -x "$APP_BUNDLE/Contents/Helpers/IridescenceIndexer"
+fi
 
 if ! otool -l "$APP_BUNDLE/Contents/MacOS/Iridescence" | grep -q '@executable_path/../Frameworks'; then
     echo "Adding @executable_path/../Frameworks rpath..."

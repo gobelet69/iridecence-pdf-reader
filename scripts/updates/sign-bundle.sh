@@ -65,5 +65,12 @@ if [ -d "$SPARKLE_DIR" ]; then
     fi
 fi
 
+HELPERS_DIR="$APP_BUNDLE/Contents/Helpers"
+if [ -d "$HELPERS_DIR" ]; then
+    while IFS= read -r -d '' helper; do
+        codesign "${SIGN_ARGS[@]}" "$helper"
+    done < <(find "$HELPERS_DIR" -maxdepth 1 -type f -perm +111 -print0)
+fi
+
 codesign "${SIGN_ARGS[@]}" "$APP_BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
