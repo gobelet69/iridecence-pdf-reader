@@ -23,6 +23,8 @@ public enum SettingsKeys {
     public static let appearanceMode = "PrefAppearanceMode" // 0=System, 1=Light, 2=Dark
     public static let liquidGlass = "PrefLiquidGlass"
     public static let autoCopyOcr = "PrefAutoCopyOcr"
+    public static let automaticallyCheckForUpdates = "SUEnableAutomaticChecks"
+    public static let receivePrereleaseUpdates = "PrefReceivePrereleaseUpdates"
 
     // Non-preference state keys preserved from Rust baseline
     public static let recentFiles = "RecentFiles"
@@ -62,7 +64,8 @@ public final class SettingsManager: @unchecked Sendable {
             SettingsKeys.restoreWorkspaceTabs: true,
             SettingsKeys.appearanceMode: 0,
             SettingsKeys.liquidGlass: true,
-            SettingsKeys.autoCopyOcr: true
+            SettingsKeys.autoCopyOcr: true,
+            SettingsKeys.receivePrereleaseUpdates: false
         ]
         defaults.register(defaults: initial)
     }
@@ -187,6 +190,11 @@ public final class SettingsManager: @unchecked Sendable {
         set { set(newValue, forKey: SettingsKeys.autoCopyOcr) }
     }
 
+    public var receivePrereleaseUpdates: Bool {
+        get { bool(forKey: SettingsKeys.receivePrereleaseUpdates, default: false) }
+        set { set(newValue, forKey: SettingsKeys.receivePrereleaseUpdates) }
+    }
+
     public func restoreAllDefaults() {
         defaults.set(true, forKey: SettingsKeys.restoreSession)
         defaults.set(true, forKey: SettingsKeys.rememberRecents)
@@ -205,6 +213,7 @@ public final class SettingsManager: @unchecked Sendable {
         defaults.set(0, forKey: SettingsKeys.appearanceMode)
         defaults.set(true, forKey: SettingsKeys.liquidGlass)
         defaults.set(true, forKey: SettingsKeys.autoCopyOcr)
+        defaults.set(false, forKey: SettingsKeys.receivePrereleaseUpdates)
     }
 
     @MainActor

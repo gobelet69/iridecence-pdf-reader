@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.0] - 2026-12-16
+
+- Added native macOS software updates using Sparkle 2 (`2.11.0`) with Ed25519 signature verification and differential `.delta` updates.
+- Added **Check for Updates…** in the application menu (`Iridescence PDF Reader → Check for Updates…`) and a native **Updates** tab in **Settings**.
+- Added opt-in **Pre-release** update channel alongside the default **Stable** channel (`allowedChannels` + `resetUpdateCycle`), preserving installed pre-releases without automatic downgrades.
+- Added automated GitHub Releases + GitHub Pages `appcast.xml` release workflow and an isolated local `UpdateTesting` test suite.
+
 ## [2.5.0] - 2026-12-14
 
 - Index the active workspace, store a separate cache for each folder and stop stale indexing work when switching.

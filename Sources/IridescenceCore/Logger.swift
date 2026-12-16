@@ -5,6 +5,7 @@ public enum LogCategory: String, Sendable, CaseIterable {
     case workspace = "WORKSPACE"
     case icloud = "ICLOUD"
     case pdf = "PDF"
+    case updates = "UPDATES"
     case error = "ERROR"
 }
 

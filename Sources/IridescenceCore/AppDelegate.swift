@@ -189,7 +189,7 @@ public final class MainWindow: NSWindow {
 /// manages application lifecycle, main window, unified toolbar, 3-pane split layout,
 /// 5-segment right inspector, multi-document tabs, annotations, OCR, and persistence.
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     public private(set) var window: MainWindow!
     public private(set) var splitViewController: NSSplitViewController!
     public private(set) var explorerSplitItem: NSSplitViewItem!
@@ -294,6 +294,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             VisualQAHarness.runTabsVisualQA(app: self)
         } else if env["IRIDESCENCE_VISUAL_QA_OCR"] != nil {
             VisualQAHarness.runOCRVisualQA(app: self)
+        } else {
+            SoftwareUpdateManager.shared.startIfConfigured()
         }
     }
 
@@ -2255,6 +2257,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         showDocumentInfoWindow()
     }
 
+    @objc public func checkForUpdates(_ sender: Any?) {
+        SoftwareUpdateManager.shared.checkForUpdates(sender)
+    }
+
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(checkForUpdates(_:)) {
+            return SoftwareUpdateManager.shared.canCheckForUpdates
+        }
+        return true
+    }
+
     // MARK: - Native Menu Bar Construction
 
     private func buildMainMenu() {
@@ -2264,6 +2277,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "Iridescence PDF Reader")
         appMenu.addItem(withTitle: "About Iridescence PDF Reader", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let checkUpdatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+        checkUpdatesItem.target = self
+        appMenu.addItem(checkUpdatesItem)
         appMenu.addItem(.separator())
         let prefsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings(_:)), keyEquivalent: ",")
         prefsItem.target = self

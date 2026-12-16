@@ -48,7 +48,15 @@ check*.txt
 *.swp
 *.swo
 *~
+xcuserdata/
 
 # Temporary test workspaces and benchmarks
 test_workspace/
 /tmp/
+
+# Software update local keys and temporary artifacts
+.sparkle-tools/
+*.ed25519
+*.key
+update-test-artifacts/
+dist/
