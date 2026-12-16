@@ -171,16 +171,37 @@ jobs:
       - name: Generate release notes
         env:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
         run: |
           set -euo pipefail
-          cat > release_notes.md <<EOF
-          ## Iridescence PDF Reader v${RELEASE_VERSION}
+          python3 - "$RELEASE_VERSION" "$IS_PRERELEASE" <<'PY' > release_notes.md
+          import re, sys
 
-          ### Installation & Updates
-          - Existing users with Software Updates enabled can update automatically from **Check for Updates…**.
-          - New installations can download the DMG or ZIP below (macOS 26+, Apple Silicon).
-          - Note: Unless signed with a Developer ID certificate, builds are ad-hoc signed and not notarized by Apple.
-          EOF
+          version, is_pre = sys.argv[1:3]
+          changelog = open("CHANGELOG.md", "r", encoding="utf-8").read()
+          pattern = re.compile(
+              rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          m = pattern.search(changelog)
+          notes_body = m.group(1).strip() if m else f"- Release {version}."
+
+          lines = [
+              f"## Iridescence PDF Reader v{version}",
+              "",
+              "### What's New",
+              notes_body,
+              "",
+              "### Installation & Updates",
+              "- **In-app updates**: Users already on `v2.6.0` or later can update automatically via **Iridescence PDF Reader → Check for Updates…** or **Settings → Updates**.",
+              "- **First-time / `v2.5.0` or earlier**: Download the `.dmg` (or `.zip`) below and drag **Iridecence PDF Reader.app** to `/Applications` once to enable automatic updates.",
+              "- **Code signing**: Unless signed with an Apple Developer ID certificate, builds are ad-hoc signed and not notarized by Apple.",
+          ]
+          if is_pre == "true":
+              lines.insert(2, "> Pre-release build on the `prerelease` channel.")
+              lines.insert(3, "")
+          print("\n".join(lines))
+          PY
 
       - name: Prepare signed Sparkle appcast and delta updates
         env:
