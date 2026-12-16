@@ -313,6 +313,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
 
     /// Synchronizes any active or completed `ICloudDownloadManager` sessions into a newly scanned `WorkspaceNode` tree.
     private func applyActiveDownloadStates(in parent: WorkspaceNode) {
+        guard !ICloudDownloadManager.shared.sessions.isEmpty else { return }
         for child in parent.children {
             let key = ICloudCoordinator.canonicalLogicalKey(for: URL(fileURLWithPath: child.path))
             if let session = ICloudDownloadManager.shared.sessions[key] {
@@ -449,6 +450,9 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
 
     private func isActiveDocument(_ item: Any?) -> Bool {
         guard let activeDocumentKey, let node = item as? WorkspaceNode, !node.isDirectory else { return false }
+        if UIConstants.fastStandardizedLogicalPath(node.path) == activeDocumentKey {
+            return true
+        }
         return UIConstants.canonicalPath(node.path) == activeDocumentKey
     }
 

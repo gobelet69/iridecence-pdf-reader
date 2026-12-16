@@ -160,6 +160,7 @@ private final class SettingsToggleSwitch: NSButton {
 @MainActor
 private final class MonochromeSegmentedControl: NSControl {
     private let labels: [String]
+    private let segmentWidths: [CGFloat]
     private var hoveredSegment: Int = -1 {
         didSet { if oldValue != hoveredSegment { needsDisplay = true } }
     }
@@ -175,6 +176,11 @@ private final class MonochromeSegmentedControl: NSControl {
 
     init(labels: [String], target: AnyObject?, action: Selector?) {
         self.labels = labels
+        let font = NSFont.systemFont(ofSize: 12.0, weight: .medium)
+        self.segmentWidths = labels.map { text in
+            let w = (text as NSString).size(withAttributes: [.font: font]).width
+            return ceil(w) + 20.0
+        }
         super.init(frame: .zero)
         self.target = target
         self.action = action
@@ -185,14 +191,6 @@ private final class MonochromeSegmentedControl: NSControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    private var segmentWidths: [CGFloat] {
-        let font = NSFont.systemFont(ofSize: 12.0, weight: .medium)
-        return labels.map { text in
-            let w = (text as NSString).size(withAttributes: [.font: font]).width
-            return ceil(w) + 20.0
-        }
-    }
 
     override var intrinsicContentSize: NSSize {
         let totalW = segmentWidths.reduce(0, +) + 4.0
@@ -1495,10 +1493,12 @@ public final class SettingsWindowController: NSObject {
     }
 
     @objc private func updateStateDidChange(_ notification: Notification) {
+        guard window?.isVisible == true else { return }
         syncUpdateControls()
     }
 
     @objc private func indexStateDidChange(_ notification: Notification) {
+        guard window?.isVisible == true else { return }
         syncIndexControls()
     }
 

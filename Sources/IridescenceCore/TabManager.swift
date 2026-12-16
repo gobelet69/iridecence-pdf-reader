@@ -218,7 +218,8 @@ public final class TabManager {
                 mode: removed.mode,
                 workspaceRoot: removed.workspaceRoot
             )
-            closedTabs.removeAll { UIConstants.canonicalPath($0.path) == UIConstants.canonicalPath(info.path) }
+            let canonicalRemovedPath = UIConstants.canonicalPath(info.path)
+            closedTabs.removeAll { UIConstants.canonicalPath($0.path) == canonicalRemovedPath }
             closedTabs.append(info)
             if closedTabs.count > Self.maxClosedTabs {
                 closedTabs.removeFirst(closedTabs.count - Self.maxClosedTabs)
@@ -500,9 +501,8 @@ public final class TabBarView: NSView {
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.setAccessibilityElement(false)
 
-        let closeBtn = tabButton("xmark", label: "Close Tab (⌘W)", action: #selector(closePillClicked(_:)))
+        let closeBtn = tabButton(Self.cachedCloseSymbol, label: "Close Tab (⌘W)", action: #selector(closePillClicked(_:)))
         closeBtn.isBordered = false
-        closeBtn.image = Self.cachedCloseSymbol
         closeBtn.contentTintColor = .secondaryLabelColor
         closeBtn.toolTip = "Close Tab (⌘W)"
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -569,8 +569,12 @@ public final class TabBarView: NSView {
     }
 
     private func tabButton(_ symbol: String, label: String, action: Selector) -> ReaderChromeButton {
+        tabButton(NSImage(systemSymbolName: symbol, accessibilityDescription: label), label: label, action: action)
+    }
+
+    private func tabButton(_ image: NSImage?, label: String, action: Selector) -> ReaderChromeButton {
         let button = ReaderChromeButton()
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        button.image = image
         button.target = self
         button.action = action
         button.toolTip = label

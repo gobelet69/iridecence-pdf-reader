@@ -61,14 +61,14 @@ public final class BookmarksManager: @unchecked Sendable {
     public func getBookmarks(forDocument pdfPath: String) -> [BookmarkEntry] {
         let normTarget = UIConstants.canonicalPath(pdfPath)
         return loadAllBookmarks()
-            .filter { UIConstants.canonicalPath($0.pdfPath) == normTarget }
+            .filter { $0.pdfPath == normTarget }
             .sorted { $0.pageIndex < $1.pageIndex }
     }
 
     public func isBookmarked(pdfPath: String, pageIndex: Int) -> Bool {
         let normTarget = UIConstants.canonicalPath(pdfPath)
         return loadAllBookmarks().contains {
-            UIConstants.canonicalPath($0.pdfPath) == normTarget && $0.pageIndex == pageIndex
+            $0.pdfPath == normTarget && $0.pageIndex == pageIndex
         }
     }
 
@@ -78,7 +78,7 @@ public final class BookmarksManager: @unchecked Sendable {
         let normTarget = UIConstants.canonicalPath(pdfPath)
         var all = loadAllBookmarks()
         if let existingIdx = all.firstIndex(where: {
-            UIConstants.canonicalPath($0.pdfPath) == normTarget && $0.pageIndex == pageIndex
+            $0.pdfPath == normTarget && $0.pageIndex == pageIndex
         }) {
             all.remove(at: existingIdx)
             saveAllBookmarks(all)
@@ -99,7 +99,7 @@ public final class BookmarksManager: @unchecked Sendable {
         let normTarget = UIConstants.canonicalPath(pdfPath)
         var all = loadAllBookmarks()
         all.removeAll {
-            UIConstants.canonicalPath($0.pdfPath) == normTarget && $0.pageIndex == pageIndex
+            $0.pdfPath == normTarget && $0.pageIndex == pageIndex
         }
         saveAllBookmarks(all)
     }
@@ -111,12 +111,12 @@ public final class BookmarksManager: @unchecked Sendable {
         guard !normOld.isEmpty, !normNew.isEmpty, normOld != normNew else { return }
 
         var all = loadAllBookmarks()
-        let toCopy = all.filter { UIConstants.canonicalPath($0.pdfPath) == normOld }
+        let toCopy = all.filter { $0.pdfPath == normOld }
         guard !toCopy.isEmpty else { return }
 
         for bm in toCopy {
             let exists = all.contains {
-                UIConstants.canonicalPath($0.pdfPath) == normNew && $0.pageIndex == bm.pageIndex
+                $0.pdfPath == normNew && $0.pageIndex == bm.pageIndex
             }
             if !exists {
                 all.append(BookmarkEntry(

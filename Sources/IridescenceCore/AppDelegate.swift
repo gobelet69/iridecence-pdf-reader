@@ -260,6 +260,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var cachedOpenPanel: NSOpenPanel?
     private var isPresentingOpenPanel = false
     private var openPanelPrewarmTask: Task<Void, Never>?
+    private var lastAppliedShowHiddenFiles = SettingsManager.shared.showHiddenFiles
 
     public override init() {
         super.init()
@@ -1163,7 +1164,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 self.openFile(at: url, fromWorkspaceSidebar: fromWorkspaceSidebar, pageIndex: pageIndex)
             }) { return }
             guard confirmDiscardEdits(in: [active]), tabManager.activeTab === active else { return }
-            if pdfView.document === active.document { saveCurrentTabViewportState(into: active) }
+            if pdfView.document === active.loadedDocument { saveCurrentTabViewportState(into: active) }
             replacedWorkspaceRoot = active.workspaceRoot
             tabManager.removeTab(at: tabManager.activeIndex, recordClosed: SettingsManager.shared.reopenClosedTabs)
         }
@@ -1176,7 +1177,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         if !SettingsManager.shared.openInNewTab,
            tabManager.activeTab?.isEdited == false,
-           pdfView.document === tabManager.activeTab?.document {
+           pdfView.document === tabManager.activeTab?.loadedDocument {
             if let active = tabManager.activeTab {
                 saveReadingPosition(for: active.path)
                 active.path = path
@@ -1363,7 +1364,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func saveWorkspaceSession(root: String?) {
         guard let root else { return }
         let paths = tabManager.tabs.filter { $0.mode == .workspace && $0.workspaceRoot == root }.map(\.path)
-        let active = tabManager.activeTab.flatMap { $0.workspaceRoot == root && pdfView.document === $0.document ? $0.path : nil }
+        let active = tabManager.activeTab.flatMap { $0.workspaceRoot == root && pdfView.document === $0.loadedDocument ? $0.path : nil }
         let previous = SettingsManager.shared.workspaceSession(root: root)
         SettingsManager.shared.saveWorkspaceSession(root: root, paths: paths, active: active ?? previous.active)
     }
@@ -1523,7 +1524,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func removeTabs(_ closing: [TabSession], keeping kept: TabSession?) {
         let ids = Set(closing.map(ObjectIdentifier.init))
         let active = tabManager.activeTab
-        if let active, contentMode != .home, pdfView.document === active.document {
+        if let active, contentMode != .home, pdfView.document === active.loadedDocument {
             saveCurrentTabViewportState(into: active)
         }
         let fallbackIndex = tabManager.activeIndex
@@ -1556,7 +1557,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             updateTabBarVisibility()
             showHomeScreen(nil)
         } else if let active, tabManager.activeTab === active, contentMode == active.mode,
-                  pdfView.document === active.document {
+                  pdfView.document === active.loadedDocument {
             updateTabBarVisibility()
         } else {
             displayActiveTab()
@@ -1635,7 +1636,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         workspaceController.markActiveDocument(atPath: active.mode == .workspace ? active.path : nil)
         pdfOutlineController.loadOutline(from: doc)
-        bookmarksInspectorController.reload(forPath: active.path)
+        bookmarksInspectorController.setCurrentPath(active.path)
         pdfPageThumbnailController.reload(for: doc, documentPath: active.path)
         updateRightSidebarVisibility(forSegment: inspectorModeIndex)
         updateTabBarVisibility()
@@ -1715,14 +1716,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
 
         if index == 3 {
-            bookmarksInspectorController.filterMode = 0
-            bookmarksInspectorController.reload(forPath: tabManager.activeTab?.path)
+            bookmarksInspectorController.reload(forPath: tabManager.activeTab?.path, filterMode: 0)
             let empty = bookmarksInspectorController.isEmpty
             bookmarksInspectorController.scrollView.isHidden = empty
             bookmarksInspectorController.emptyStateView.isHidden = !empty
         } else if index == 4 {
-            bookmarksInspectorController.filterMode = 1
-            bookmarksInspectorController.reload(forPath: tabManager.activeTab?.path)
+            bookmarksInspectorController.reload(forPath: tabManager.activeTab?.path, filterMode: 1)
             let empty = bookmarksInspectorController.isEmpty
             bookmarksInspectorController.scrollView.isHidden = empty
             bookmarksInspectorController.emptyStateView.isHidden = !empty
@@ -1733,10 +1732,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func refreshBookmarksView() {
-        bookmarksInspectorController.reload(forPath: tabManager.activeTab?.path)
         let seg = inspectorModeIndex
         if seg == 3 || seg == 4 {
             updateRightSidebarVisibility(forSegment: seg)
+        } else {
+            bookmarksInspectorController.setCurrentPath(tabManager.activeTab?.path)
         }
     }
 
@@ -1920,10 +1920,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         SettingsManager.shared.applySavedAppearance()
         updateDocumentTabsButton()
         updateTabBarVisibility()
-        if contentMode == .workspace {
+        let showHidden = SettingsManager.shared.showHiddenFiles
+        if contentMode == .workspace && showHidden != lastAppliedShowHiddenFiles {
+            lastAppliedShowHiddenFiles = showHidden
             workspaceController.reloadCurrentWorkspace()
+        } else {
+            lastAppliedShowHiddenFiles = showHidden
         }
-        homeScreenController.refreshContent()
+        if contentMode == .home {
+            homeScreenController.refreshContent()
+        }
     }
 
     // MARK: - Window and viewport layout

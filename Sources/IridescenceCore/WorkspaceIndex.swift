@@ -2250,8 +2250,6 @@ public final class WorkspaceIndex: @unchecked Sendable {
                 return cf.unicodeScalars.count == 1 && cf.unicodeScalars.allSatisfy { $0.value < 0x80 }
             }
         )
-        let queryBloom: UInt64 = (queryBloomEligible && foldedQuery.utf8.count >= 2) ? Self.computeFoldedBloom64(foldedQuery) : 0
-        let canUseFoldedBloom = queryBloomEligible && queryBloom != 0 && foldedQuery.utf8.allSatisfy { $0 < 0x80 }
 
         #if canImport(IridescenceNativeCore)
         let scopeUTF8: (logicalPrefix: [UInt8], canonicalPrefix: [UInt8])? = scope.map {
@@ -2401,6 +2399,8 @@ public final class WorkspaceIndex: @unchecked Sendable {
             return matches
         }
         #else
+        let queryBloom: UInt64 = (queryBloomEligible && foldedQuery.utf8.count >= 2) ? Self.computeFoldedBloom64(foldedQuery) : 0
+        let canUseFoldedBloom = queryBloomEligible && queryBloom != 0 && foldedQuery.utf8.allSatisfy { $0 < 0x80 }
         let docs = sortedSnapshot()
         var matches: [WorkspaceSearchMatch] = []
         matches.reserveCapacity(min(maxResults, 64))

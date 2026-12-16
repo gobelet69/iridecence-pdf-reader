@@ -28,6 +28,7 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
     /// `0` = Bookmarks only, `1` = Annotations only
     public var filterMode: Int = 0 {
         didSet {
+            guard oldValue != filterMode else { return }
             reload()
         }
     }
@@ -104,6 +105,24 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
 
     @objc private func viewportDidResize(_ notification: Notification) {
         outlineView.sizeLastColumnToFit()
+    }
+
+    public func setCurrentPath(_ path: String?) {
+        if let path {
+            currentPath = path
+        }
+    }
+
+    public func reload(forPath path: String? = nil, filterMode newMode: Int) {
+        if let path {
+            currentPath = path
+        }
+        if filterMode == newMode {
+            reload()
+        } else {
+            // filterMode.didSet invokes reload() once when the mode actually changes.
+            filterMode = newMode
+        }
     }
 
     public func reload(forPath path: String? = nil) {

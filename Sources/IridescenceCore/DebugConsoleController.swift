@@ -116,7 +116,8 @@ public final class DebugConsoleController: NSObject {
 
         AppLogger.shared.setObserver { [weak self] in
             Task { @MainActor in
-                self?.refreshLogs()
+                guard let self, self.window?.isVisible == true else { return }
+                self.refreshLogs()
             }
         }
     }
