@@ -156,7 +156,6 @@ public struct WorkspaceSearchMatch: Sendable, Equatable {
 public final class WorkspaceIndex: @unchecked Sendable {
     public static let shared = WorkspaceIndex()
 
-    public static let magicHeader: [UInt8] = Array("IRIDX1".utf8)
     public static let maxItemCount: Int = 50_000
     public static let maxPathLength: Int = 4_096
     public static let maxPageCount: Int = 25_000

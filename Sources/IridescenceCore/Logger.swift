@@ -79,13 +79,6 @@ public final class AppLogger: @unchecked Sendable {
         return buffer
     }
 
-    public func allLogsString() -> String {
-        lock.lock()
-        let lines = buffer.map(\.formattedLine)
-        lock.unlock()
-        return lines.joined(separator: "\n")
-    }
-
     public func clear() {
         var callbackToFire: (@Sendable () -> Void)?
         lock.lock()

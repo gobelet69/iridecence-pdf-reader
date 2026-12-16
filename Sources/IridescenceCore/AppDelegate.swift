@@ -218,7 +218,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public private(set) var pdfView: PDFView!
     public private(set) var pdfPageThumbnailController: PDFPageThumbnailController!
-    public var thumbnailView: NSView { pdfPageThumbnailController.scrollView }
     public private(set) var tabBarView: TabBarView!
     public private(set) var tabBarHeightConstraint: NSLayoutConstraint!
     public private(set) var rightSidebarModeLabel: NSTextField!
@@ -1909,11 +1908,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if !targetAutoScales && abs(view.scaleFactor - 1.0) > 0.001 {
             view.scaleFactor = 1.0
         }
-    }
-
-    private func applyDefaultDisplayAndZoomSettings(to view: PDFView) {
-        applyDefaultDisplayMode(to: view)
-        applyDefaultZoomSettings(to: view)
     }
 
     public func applyRuntimeSettings() {

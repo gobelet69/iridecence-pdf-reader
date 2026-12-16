@@ -1,4 +1,3 @@
-import AppKit
 import Darwin
 import Foundation
 import PDFKit
@@ -155,12 +154,6 @@ public enum ICloudCoordinator {
         ICloudDownloadManager.shared.effectiveStatus(for: url)
     }
 
-    @discardableResult
-    public static func startDownload(for url: URL) -> Bool {
-        _ = ICloudDownloadManager.shared.requestDownload(for: url)
-        return true
-    }
-
     /// Verifies that a materialized PDF exists on disk, is non-empty, and can be parsed by `PDFDocument`.
     public static func verifyDownloadedPDF(at url: URL) -> URL? {
         let logical = logicalURL(for: url)
@@ -219,11 +212,6 @@ public final class ICloudDownloadManager {
             AppLogger.shared.log(.icloud, "Cleared auto-open target \(pending) because user navigated to \(navKey)")
             pendingAutoOpenKey = nil
         }
-    }
-
-    public func session(for url: URL) -> ICloudDownloadSession? {
-        let key = ICloudCoordinator.canonicalLogicalKey(for: url)
-        return sessions[key]
     }
 
     public func effectiveStatus(for url: URL) -> ICloudStatus {
@@ -311,15 +299,6 @@ public final class ICloudDownloadManager {
         return session
     }
 
-    public func cancelDownloadMonitoring(for url: URL) {
-        let key = ICloudCoordinator.canonicalLogicalKey(for: url)
-        monitorTasks[key]?.cancel()
-        monitorTasks.removeValue(forKey: key)
-        if pendingAutoOpenKey == key {
-            pendingAutoOpenKey = nil
-        }
-    }
-
     public func isTargetStillActive(for url: URL) -> Bool {
         let key = ICloudCoordinator.canonicalLogicalKey(for: url)
         return pendingAutoOpenKey == key
@@ -331,15 +310,6 @@ public final class ICloudDownloadManager {
         if let verified = ICloudCoordinator.verifyDownloadedPDF(at: logical) {
             completeDownloadSession(forKey: key, verifiedURL: verified)
         }
-    }
-
-    public func resetAllSessions() {
-        for (_, task) in monitorTasks {
-            task.cancel()
-        }
-        monitorTasks.removeAll()
-        sessions.removeAll()
-        pendingAutoOpenKey = nil
     }
 
     private func startMonitoringDownload(forKey key: String, initialURL: URL, logicalURL: URL) {
@@ -428,7 +398,6 @@ public final class WorkspaceNode: NSObject {
     public var iCloudStatus: ICloudStatus
     public var children: [WorkspaceNode]
     public var isLoaded: Bool
-    public var isLoading: Bool
 
     public static let maxRecursionDepth: Int = 25
     public static let maxTotalItems: Int = 50_000
@@ -439,8 +408,7 @@ public final class WorkspaceNode: NSObject {
         isDirectory: Bool,
         iCloudStatus: ICloudStatus = .local,
         children: [WorkspaceNode] = [],
-        isLoaded: Bool = false,
-        isLoading: Bool = false
+        isLoaded: Bool = false
     ) {
         let cleanName: String
         if name.lowercased().hasSuffix(".icloud") && name.hasPrefix(".") {
@@ -455,7 +423,6 @@ public final class WorkspaceNode: NSObject {
         self.iCloudStatus = iCloudStatus
         self.children = children
         self.isLoaded = isLoaded
-        self.isLoading = isLoading
         super.init()
     }
 
@@ -575,7 +542,6 @@ public final class WorkspaceNode: NSObject {
         guard isDirectory else { return }
         children = Self.scanImmediateChildren(at: path, showHiddenFiles: showHiddenFiles)
         isLoaded = true
-        isLoading = false
     }
 
     public struct ScannedPDFEntry: Sendable {
@@ -662,7 +628,6 @@ public final class WorkspaceNode: NSObject {
 
             var subdirs: [String] = []
             // Track logical names in this directory to deduplicate `.file.pdf.icloud` vs `file.pdf`
-            var placeholderSet: Set<String> = []
             var materializedSet: Set<String> = []
             var localFiles: [(rawName: String, path: String, mtime: UInt64, size: UInt64, isPlaceholder: Bool)] = []
 
@@ -698,7 +663,6 @@ public final class WorkspaceNode: NSObject {
                     if isPlaceholder {
                         if onlyLocallyAvailable { continue }
                         let logicalLower = String(rawName.dropFirst().dropLast(".icloud".count)).lowercased()
-                        placeholderSet.insert(logicalLower)
                         localFiles.append((logicalLower, fullPath, 0, 0, true))
                     } else {
                         if fstatat(dfd, rawName, &st, 0) != 0 { continue }

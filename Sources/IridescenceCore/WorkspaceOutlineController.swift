@@ -22,14 +22,12 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
     public private(set) var rootNode: WorkspaceNode?
     public var onSelectPDF: ((URL) -> Void)?
     public var onOpenFolderAsWorkspace: ((URL) -> Void)?
-    public var onRequestICloudDownload: ((URL) -> Void)?
 
     private let workspaceHeader = WorkspaceHeaderButton()
     private var activeDocumentKey: String?
     private let hoverCoordinator = HoverCoordinator()
     private var suppressSelectionCallback = false
     private var directoryWatchSource: DispatchSourceFileSystemObject?
-    private var directoryFileDescriptor: Int32 = -1
     private var debounceReloadWorkItem: DispatchWorkItem?
     private static let rowReuseID = NSUserInterfaceItemIdentifier("WorkspaceRowView")
     private static let cellLocalID = NSUserInterfaceItemIdentifier("WorkspaceCellLocal")
@@ -368,7 +366,6 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
 
         let fd = open(dirPath, O_EVTONLY)
         guard fd >= 0 else { return }
-        directoryFileDescriptor = fd
 
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd,
@@ -645,7 +642,6 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
                 onSelectPDF?(session.logicalURL)
             } else {
                 outlineView.reloadItem(node)
-                onRequestICloudDownload?(url)
             }
             return
         }

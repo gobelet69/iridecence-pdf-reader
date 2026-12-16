@@ -44,7 +44,6 @@ public struct HomeDocumentEntry: Sendable, Equatable {
     public let isFavorite: Bool
     public let progressBadge: String
     public let iCloudStatus: ICloudStatus
-    public let lastReadTime: Double
 }
 
 struct HomeFavorite: Codable, Equatable {
@@ -208,7 +207,6 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
     private var favoriteSectionGap: NSLayoutConstraint?
     private var favoritePreview: [HomeDocumentEntry] = []
 
-    private let sidebarHover = HoverCoordinator()
     private let tableHover = HoverCoordinator()
     private var filterText: String = ""
     private var cachedCategoryEntries: [HomeDocumentEntry] = []
@@ -582,12 +580,10 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
             let subtitle = sizeDesc.isEmpty ? folderSubtitle : "\(folderSubtitle) · \(sizeDesc)"
 
             var progressBadge = ""
-            var lastRead: Double = 0
             let posKey = "PDFPos_\(normPath)"
             if let dict = defaults.dictionary(forKey: posKey) {
                 let pageIdx = (dict["PageIndex"] as? Int) ?? 0
                 let totalPages = (dict["TotalPages"] as? Int) ?? 0
-                lastRead = (dict["LastReadTime"] as? Double) ?? 0
                 if totalPages > 0 {
                     let pct = Int(((Double(pageIdx + 1) / Double(totalPages)) * 100.0).rounded())
                     progressBadge = "p.\(pageIdx + 1)/\(totalPages) · \(min(100, max(1, pct)))%"
@@ -608,8 +604,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
                 isWorkspaceFolder: false,
                 isFavorite: isFav,
                 progressBadge: progressBadge,
-                iCloudStatus: cloudStatus,
-                lastReadTime: lastRead
+                iCloudStatus: cloudStatus
             )
         }
 
@@ -623,8 +618,7 @@ public final class HomeScreenController: NSObject, NSOutlineViewDataSource, NSOu
                 isWorkspaceFolder: true,
                 isFavorite: favoriteSet.contains(UIConstants.canonicalPath(rawPath)),
                 progressBadge: "Workspace",
-                iCloudStatus: .local,
-                lastReadTime: 0
+                iCloudStatus: .local
             )
         }
 

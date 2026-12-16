@@ -41,7 +41,6 @@ let package = Package(
             path: "Sources/IridescenceCore",
             linkerSettings: [
                 .linkedFramework("AppKit"),
-                .linkedFramework("SwiftUI"),
                 .linkedFramework("PDFKit"),
                 .linkedFramework("Vision"),
                 .linkedFramework("UniformTypeIdentifiers"),

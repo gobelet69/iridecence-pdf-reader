@@ -59,4 +59,3 @@ test_workspace/
 *.ed25519
 *.key
 update-test-artifacts/
-dist/

@@ -405,20 +405,6 @@ final class ReaderHairline: NSView {
     }
 }
 
-@MainActor
-public final class DocumentEmblemView: NSImageView {
-    public init(size: CGFloat = 40) {
-        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
-        translatesAutoresizingMaskIntoConstraints = false
-        image = NSImage(systemSymbolName: "doc.richtext", accessibilityDescription: "PDF Reader")
-        contentTintColor = .secondaryLabelColor
-        symbolConfiguration = NSImage.SymbolConfiguration(pointSize: size * 0.75, weight: .regular)
-        imageScaling = .scaleProportionallyUpOrDown
-    }
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-}
-
 /// Quiet, noninteractive metadata with monospaced digits for stable counters.
 @MainActor
 public final class MetadataBadge: NSView {

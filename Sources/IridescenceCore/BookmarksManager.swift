@@ -1,5 +1,4 @@
 import Foundation
-import PDFKit
 
 public struct BookmarkEntry: Sendable, Equatable {
     public var pdfPath: String

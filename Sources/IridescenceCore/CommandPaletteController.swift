@@ -70,7 +70,6 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
     public let scrollView: NSScrollView
     public let tableView: NSTableView
     public let footerBar: NSView
-    public let footerLabel: NSTextField
 
     public private(set) var items: [PaletteItem] = []
 
@@ -157,7 +156,6 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         self.scrollView = NSScrollView()
         self.tableView = NSTableView()
         self.footerBar = NSView()
-        self.footerLabel = NSTextField(labelWithString: "↑↓ Navigate   ↵ Open / Execute   ⇥ Mode: > Commands  / PDF  // Workspace  @ Outline  # Bookmarks   ⎋ Close")
         super.init()
         setupViews()
     }
@@ -247,14 +245,10 @@ public final class CommandPaletteController: NSObject, NSTableViewDataSource, NS
         footerTopBorder.layer?.backgroundColor = ReaderAppearance.hairline.cgColor
         footerTopBorder.translatesAutoresizingMaskIntoConstraints = false
 
-        footerLabel.isHidden = true
-        footerLabel.translatesAutoresizingMaskIntoConstraints = false
-
         let leftShortcuts = Self.makeFooterLeftShortcuts()
         let rightModes = Self.makeFooterRightModes()
 
         footerBar.addSubview(footerTopBorder)
-        footerBar.addSubview(footerLabel)
         footerBar.addSubview(leftShortcuts)
         footerBar.addSubview(rightModes)
 

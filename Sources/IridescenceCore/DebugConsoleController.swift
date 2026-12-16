@@ -8,7 +8,6 @@ public final class DebugConsoleController: NSObject {
 
     public private(set) var window: NSWindow?
     private var textView: NSTextView?
-    private var pauseButton: NSButton?
     private var autoScrollCheckbox: NSButton?
     private var statusCountLabel: NSTextField?
 
@@ -67,7 +66,6 @@ public final class DebugConsoleController: NSObject {
         let pauseBtn = NSButton(title: "Pause", target: self, action: #selector(togglePauseClicked(_:)))
         pauseBtn.bezelStyle = .rounded
         pauseBtn.controlSize = .small
-        self.pauseButton = pauseBtn
 
         let clearBtn = NSButton(title: "Clear", target: self, action: #selector(clearClicked(_:)))
         clearBtn.bezelStyle = .rounded

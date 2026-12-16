@@ -1,4 +1,3 @@
-import Foundation
 import os
 
 /// Lightweight `OSSignposter` instrumentation for UI frame pacing, navigation,

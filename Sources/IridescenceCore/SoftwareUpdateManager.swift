@@ -290,7 +290,6 @@ public final class SoftwareUpdateManager: NSObject {
     public private(set) var configuration: UpdateRuntimeConfiguration
     public private(set) var status: UpdateStatus
     public private(set) var isStarted: Bool = false
-    public var onStateChanged: (() -> Void)?
 
     #if canImport(Sparkle)
     private var updaterController: SPUStandardUpdaterController?
@@ -378,15 +377,6 @@ public final class SoftwareUpdateManager: NSObject {
         #else
         return false
         #endif
-    }
-
-    public var isUpdateOperationInProgress: Bool {
-        #if canImport(Sparkle)
-        if let updater = updaterController?.updater, updater.sessionInProgress {
-            return true
-        }
-        #endif
-        return status.isBusy
     }
 
     public func startIfConfigured() {
@@ -536,7 +526,6 @@ public final class SoftwareUpdateManager: NSObject {
     }
 
     private func notifyStateChanged() {
-        onStateChanged?()
         NotificationCenter.default.post(name: .iridescenceUpdateStateDidChange, object: self)
     }
 
