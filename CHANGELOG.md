@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.6.1] - 2026-12-16
+
+- Verification release for live Sparkle 2 updates and differential `.delta` delivery from `v2.6.0`.
+
 ## [2.6.0] - 2026-12-16
 
 - Added native macOS software updates using Sparkle 2 (`2.11.0`) with Ed25519 signature verification and differential `.delta` updates.
