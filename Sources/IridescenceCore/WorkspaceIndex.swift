@@ -55,7 +55,8 @@ public final class WorkspaceIndex: @unchecked Sendable {
         }
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let appDir = caches.appendingPathComponent("com.iridecence.pdfreader", isDirectory: true)
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.iridecence.pdfreader"
+        let appDir = caches.appendingPathComponent(bundleID, isDirectory: true)
         try? FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
         return appDir.appendingPathComponent("workspace_index.bin")
     }

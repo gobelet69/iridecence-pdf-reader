@@ -116,17 +116,18 @@ private final class SettingsToggleSwitch: NSButton {
         guard trackRect.width > 4, trackRect.height > 4 else { return }
 
         let isOn = (state == .on)
+        let alpha: CGFloat = isEnabled ? 1.0 : 0.45
         let radius = trackRect.height / 2
         let trackPath = NSBezierPath(roundedRect: trackRect, xRadius: radius, yRadius: radius)
 
         if isOn {
-            NSColor.labelColor.withAlphaComponent(0.28).setFill()
+            NSColor.labelColor.withAlphaComponent(0.28 * alpha).setFill()
         } else {
-            ReaderAppearance.railBezel.setFill()
+            ReaderAppearance.railBezel.withAlphaComponent(alpha).setFill()
         }
         trackPath.fill()
 
-        ReaderAppearance.hairline.setStroke()
+        ReaderAppearance.hairline.withAlphaComponent(alpha).setStroke()
         trackPath.lineWidth = pixel
         trackPath.stroke()
 
@@ -146,10 +147,10 @@ private final class SettingsToggleSwitch: NSButton {
         let shadow = NSShadow()
         shadow.shadowOffset = NSSize(width: 0, height: -1)
         shadow.shadowBlurRadius = 1.5
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.25 * alpha)
         shadow.set()
 
-        (isOn ? NSColor.white : NSColor.secondaryLabelColor).setFill()
+        (isOn ? NSColor.white : NSColor.secondaryLabelColor).withAlphaComponent(alpha).setFill()
         NSBezierPath(ovalIn: knobRect).fill()
         NSGraphicsContext.restoreGraphicsState()
     }
@@ -334,16 +335,18 @@ private final class MonochromeActionButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         let pixel = 1 / (window?.backingScaleFactor ?? 1)
         ReaderAppearance.drawActiveControl(in: bounds, radius: 6.5, pixel: pixel)
-        if isHighlighted {
-            NSColor.labelColor.withAlphaComponent(0.10).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
-        } else if isHovered {
-            ReaderAppearance.drawHover(in: bounds.insetBy(dx: 1, dy: 1), radius: 6)
+        if isEnabled {
+            if isHighlighted {
+                NSColor.labelColor.withAlphaComponent(0.10).setFill()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
+            } else if isHovered {
+                ReaderAppearance.drawHover(in: bounds.insetBy(dx: 1, dy: 1), radius: 6)
+            }
         }
 
         let attr = NSAttributedString(string: title, attributes: [
             .font: font ?? NSFont.systemFont(ofSize: 12.0, weight: .medium),
-            .foregroundColor: NSColor.labelColor
+            .foregroundColor: isEnabled ? NSColor.labelColor : NSColor.disabledControlTextColor
         ])
         let size = attr.size()
         attr.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
@@ -460,7 +463,7 @@ private final class SettingsFooterView: NSView {
 
 // MARK: - SettingsWindowController
 
-/// Native 5-tab macOS Settings window (`General`, `Reading`, `Workspace`, `Appearance`, `Advanced`)
+/// Native 6-tab macOS Settings window (`General`, `Reading`, `Workspace`, `Appearance`, `Advanced`, `Updates`)
 /// styled with the Iridescence monochrome graphite design system, live `SettingsManager` synchronization, and `Restore Defaults`.
 @MainActor
 public final class SettingsWindowController: NSObject {
@@ -495,8 +498,29 @@ public final class SettingsWindowController: NSObject {
 
     private var chkAutoCopyOcr: NSButton?
 
+    // Updates tab controls
+    private var lblUpdateVersion: NSTextField?
+    private var badgeUpdateChannel: MetadataBadge?
+    private var lblUpdateStatus: NSTextField?
+    private var lblUpdateLastChecked: NSTextField?
+    private var btnCheckForUpdates: MonochromeActionButton?
+    private var chkAutoCheckUpdates: NSButton?
+    private var chkPrereleaseUpdates: NSButton?
+    private var isObservingUpdates = false
+
+    private static let lastCheckDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
     public override init() {
         super.init()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     public func showWindow(tabIndex: Int? = nil) {
@@ -534,7 +558,7 @@ public final class SettingsWindowController: NSObject {
         rootEffect.state = .followsWindowActiveState
         rootEffect.autoresizingMask = [.width, .height]
 
-        // Top tab bar with 5 equal icon-above-label pills
+        // Top tab bar with 6 equal icon-above-label pills
         let tabBar = NSStackView()
         tabBar.orientation = .horizontal
         tabBar.distribution = .fillEqually
@@ -546,7 +570,8 @@ public final class SettingsWindowController: NSObject {
             ("Reading", "book"),
             ("Workspace", "folder"),
             ("Appearance", "paintbrush"),
-            ("Advanced", "slider.horizontal.3")
+            ("Advanced", "slider.horizontal.3"),
+            ("Updates", "arrow.triangle.2.circlepath")
         ]
 
         tabButtons.removeAll()
@@ -602,7 +627,8 @@ public final class SettingsWindowController: NSObject {
             buildReadingPane(),
             buildWorkspacePane(),
             buildAppearancePane(),
-            buildAdvancedPane()
+            buildAdvancedPane(),
+            buildUpdatesPane()
         ]
 
         for pane in tabPanes {
@@ -649,6 +675,15 @@ public final class SettingsWindowController: NSObject {
 
         win.contentView = rootEffect
         self.window = win
+        if !isObservingUpdates {
+            isObservingUpdates = true
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(updateStateDidChange(_:)),
+                name: .iridescenceUpdateStateDidChange,
+                object: SoftwareUpdateManager.shared
+            )
+        }
         selectTab(index: 0)
     }
 
@@ -884,6 +919,109 @@ public final class SettingsWindowController: NSObject {
         return stack
     }
 
+    private func buildUpdatesPane() -> NSView {
+        let stack = makePaneStack()
+        stack.addArrangedSubview(makeSectionHeader("Software Update"))
+
+        // Row 1: Current version, build number, and active update channel badge
+        let versionRow = NSView()
+        versionRow.translatesAutoresizingMaskIntoConstraints = false
+        let versionTitle = NSTextField(labelWithString: "Current Version")
+        versionTitle.font = .systemFont(ofSize: 13.0, weight: .regular)
+        versionTitle.textColor = .labelColor
+        versionTitle.translatesAutoresizingMaskIntoConstraints = false
+
+        let versionValue = NSTextField(labelWithString: "")
+        versionValue.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
+        versionValue.textColor = .secondaryLabelColor
+        versionValue.setAccessibilityIdentifier("settings.updates.version")
+        versionValue.translatesAutoresizingMaskIntoConstraints = false
+        lblUpdateVersion = versionValue
+
+        let channelBadge = MetadataBadge(text: "Stable", style: .neutral, showsBackground: false, showsBorder: true)
+        channelBadge.setAccessibilityIdentifier("settings.updates.channel")
+        badgeUpdateChannel = channelBadge
+
+        let versionTrail = NSStackView(views: [versionValue, channelBadge])
+        versionTrail.orientation = .horizontal
+        versionTrail.alignment = .centerY
+        versionTrail.spacing = 8.0
+        versionTrail.translatesAutoresizingMaskIntoConstraints = false
+
+        versionRow.addSubview(versionTitle)
+        versionRow.addSubview(versionTrail)
+        NSLayoutConstraint.activate([
+            versionRow.heightAnchor.constraint(equalToConstant: 44.0),
+            versionTitle.leadingAnchor.constraint(equalTo: versionRow.leadingAnchor, constant: 14.0),
+            versionTitle.trailingAnchor.constraint(lessThanOrEqualTo: versionTrail.leadingAnchor, constant: -12.0),
+            versionTitle.centerYAnchor.constraint(equalTo: versionRow.centerYAnchor),
+            versionTrail.trailingAnchor.constraint(equalTo: versionRow.trailingAnchor, constant: -14.0),
+            versionTrail.centerYAnchor.constraint(equalTo: versionRow.centerYAnchor)
+        ])
+
+        // Row 2: Update status, last successful check, and Check for Updates… action button
+        let statusRow = NSView()
+        statusRow.translatesAutoresizingMaskIntoConstraints = false
+        let statusLbl = NSTextField(labelWithString: "You're up to date.")
+        statusLbl.font = .systemFont(ofSize: 13.0, weight: .regular)
+        statusLbl.textColor = .labelColor
+        statusLbl.lineBreakMode = .byTruncatingTail
+        statusLbl.setAccessibilityIdentifier("settings.updates.status")
+        lblUpdateStatus = statusLbl
+
+        let lastCheckedLbl = NSTextField(labelWithString: "Last checked: Never")
+        lastCheckedLbl.font = .systemFont(ofSize: 11.5, weight: .regular)
+        lastCheckedLbl.textColor = .tertiaryLabelColor
+        lastCheckedLbl.lineBreakMode = .byTruncatingTail
+        lastCheckedLbl.setAccessibilityIdentifier("settings.updates.lastChecked")
+        lblUpdateLastChecked = lastCheckedLbl
+
+        let statusTextStack = NSStackView(views: [statusLbl, lastCheckedLbl])
+        statusTextStack.orientation = .vertical
+        statusTextStack.alignment = .leading
+        statusTextStack.spacing = 2.0
+        statusTextStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let checkBtn = MonochromeActionButton(
+            title: "Check for Updates…",
+            target: self,
+            action: #selector(checkForUpdatesClicked(_:))
+        )
+        checkBtn.setAccessibilityIdentifier("settings.updates.checkButton")
+        checkBtn.setAccessibilityLabel("Check for Updates…")
+        checkBtn.translatesAutoresizingMaskIntoConstraints = false
+        btnCheckForUpdates = checkBtn
+
+        statusRow.addSubview(statusTextStack)
+        statusRow.addSubview(checkBtn)
+        NSLayoutConstraint.activate([
+            statusRow.heightAnchor.constraint(equalToConstant: 54.0),
+            statusTextStack.leadingAnchor.constraint(equalTo: statusRow.leadingAnchor, constant: 14.0),
+            statusTextStack.trailingAnchor.constraint(lessThanOrEqualTo: checkBtn.leadingAnchor, constant: -12.0),
+            statusTextStack.centerYAnchor.constraint(equalTo: statusRow.centerYAnchor),
+            checkBtn.trailingAnchor.constraint(equalTo: statusRow.trailingAnchor, constant: -14.0),
+            checkBtn.centerYAnchor.constraint(equalTo: statusRow.centerYAnchor)
+        ])
+
+        // Row 3 & Row 4: Automatic checks & Pre-release channel toggles
+        let rAuto = makeToggleRow("Automatically check for updates")
+        rAuto.button.action = #selector(updatePreferenceChanged(_:))
+        rAuto.button.setAccessibilityIdentifier("settings.updates.autoCheck")
+        chkAutoCheckUpdates = rAuto.button
+
+        let rBeta = makeToggleRow("Receive pre-release updates")
+        rBeta.button.action = #selector(updatePreferenceChanged(_:))
+        rBeta.button.setAccessibilityIdentifier("settings.updates.prerelease")
+        chkPrereleaseUpdates = rBeta.button
+
+        let card = makeCard(rows: [versionRow, statusRow, rAuto.row, rBeta.row])
+        stack.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        stack.addArrangedSubview(makeDescriptionLabel("Get early access to upcoming features and improvements. Pre-release versions may be less stable."))
+        return stack
+    }
+
     // MARK: - Sync & Callbacks
 
     public func syncControlsFromSettings() {
@@ -906,6 +1044,44 @@ public final class SettingsWindowController: NSObject {
 
         segAppearance?.selectedSegment = s.appearanceMode
         chkAutoCopyOcr?.state = s.autoCopyOcr ? .on : .off
+        syncUpdateControls()
+    }
+
+    public func syncUpdateControls() {
+        let mgr = SoftwareUpdateManager.shared
+        lblUpdateVersion?.stringValue = "\(mgr.appVersionString) (Build \(mgr.appBuildString))"
+        badgeUpdateChannel?.stringValue = mgr.channel.displayName
+        lblUpdateStatus?.stringValue = mgr.status.summaryText
+        if let lastDate = mgr.lastUpdateCheckDate {
+            lblUpdateLastChecked?.stringValue = "Last checked: \(Self.lastCheckDateFormatter.string(from: lastDate))"
+        } else {
+            lblUpdateLastChecked?.stringValue = "Last checked: Never"
+        }
+        let unavailable = mgr.status.isUnavailable
+        btnCheckForUpdates?.isEnabled = mgr.canCheckForUpdates
+        chkAutoCheckUpdates?.state = mgr.automaticallyChecksForUpdates ? .on : .off
+        chkAutoCheckUpdates?.isEnabled = !unavailable
+        chkPrereleaseUpdates?.state = (mgr.channel == .prerelease) ? .on : .off
+        chkPrereleaseUpdates?.isEnabled = !unavailable
+    }
+
+    @objc private func updateStateDidChange(_ notification: Notification) {
+        syncUpdateControls()
+    }
+
+    @objc private func checkForUpdatesClicked(_ sender: Any?) {
+        SoftwareUpdateManager.shared.checkForUpdates(sender)
+    }
+
+    @objc private func updatePreferenceChanged(_ sender: Any?) {
+        let mgr = SoftwareUpdateManager.shared
+        if let autoBtn = chkAutoCheckUpdates {
+            mgr.automaticallyChecksForUpdates = (autoBtn.state == .on)
+        }
+        if let betaBtn = chkPrereleaseUpdates {
+            mgr.channel = (betaBtn.state == .on) ? .prerelease : .stable
+        }
+        syncUpdateControls()
     }
 
     @objc private func settingChanged(_ sender: Any?) {
@@ -939,6 +1115,7 @@ public final class SettingsWindowController: NSObject {
         let previousIndexing = SettingsManager.shared.deepWorkspaceSearch
         SettingsManager.shared.restoreAllDefaults()
         SettingsManager.shared.applySavedAppearance()
+        SoftwareUpdateManager.shared.resetPreferencesToDefaults()
         syncControlsFromSettings()
         onSettingsChanged?()
         if previousIndexing != SettingsManager.shared.deepWorkspaceSearch { onIndexingChanged?() }
