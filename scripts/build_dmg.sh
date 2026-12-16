@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="${1:-3.0.0-beta.1}"
+VERSION="${1:-3.0.0-beta.2}"
 CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:--}"
 APP_NAME="Iridecence PDF Reader.app"
 VOL_NAME="Iridescence PDF Reader"

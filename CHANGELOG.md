@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0.0-beta.2] - 2026-12-16
+
+- **Settings → Index Tab**: Added a dedicated **Index** panel in Settings with live indexing progress (workspace name, status, progress bar, indexed/skipped/failed counts, cache size, and last update), configurable indexing parameters (automatic indexing on workspace open, out-of-process helper vs in-process engine, indexing speed, max PDF size), and direct **Re-index Workspace**, **Stop**, and **Clear Cache** controls.
+- **Reliability & Concurrency Hardening**: Moved the 32 KB directory scan buffer off the recursion stack in the native scanner (`ir_scan_directory`), hardened C index null-pointer guards, fixed stream-writer cancellation file-descriptor/temp-file leaks, eliminated concurrent OCR scratch buffer races, cleaned stale helper `.tmp` files, and fixed tab/inspector observer teardown.
+- **Performance & Codebase Cleanup**: Removed redundant PDF inspector reloads, stopped hidden Settings/Library windows from subscribing to high-frequency workspace/index notifications, avoided repeated `realpath`/`stat` calls in filesystem traversal, removed dead code and unused `SwiftUI` framework linkage, consolidated duplicated utilities, and expanded automated regression coverage to 80 tests.
+
 ## [3.0.0-beta.1] - 2026-12-16
 
 - **Extreme III Adaptive Engine**: Dynamic Apple Silicon capability detection (`HardwareCapabilities`, `AdaptiveResourcePolicy`) scaling tab budgets, thumbnail caches, and indexing concurrency across 8–64+ GB Macs (macOS 26+, portable ARM64).
