@@ -265,6 +265,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         super.init()
     }
 
+    deinit {
+        memoryPressureSource?.cancel()
+        workspaceIndexTask?.cancel()
+        openPanelPrewarmTask?.cancel()
+    }
+
     // MARK: - NSApplicationDelegate Lifecycle
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -630,7 +636,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         if memoryPressureSource == nil {
             let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-            source.setEventHandler { [weak self] in
+            source.setEventHandler { [weak self, weak source] in
                 guard let self else { return }
                 let evicted = self.tabManager.evictInactiveCleanDocuments(keepingActive: true, protecting: self.pdfView.document)
                 self.pdfPageThumbnailController.clearCache()
@@ -638,7 +644,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 #if canImport(IridescenceNativeCore)
                 DispatchQueue.global(qos: .utility).async { ir_malloc_pressure_relief() }
                 #endif
-                if source.data.contains(.critical), !self.isPresentingOpenPanel {
+                if source?.data.contains(.critical) == true, !self.isPresentingOpenPanel {
                     self.openPanelPrewarmTask?.cancel()
                     self.openPanelPrewarmTask = nil
                     self.cachedOpenPanel = nil

@@ -364,12 +364,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
         for i in 0..<clampedPages {
             let off = flat.count
             offsets[i] = off
-            let utf8 = pageTexts[i].utf8
-            if utf8.count > maxPageTextLength {
-                flat.append(contentsOf: utf8.prefix(maxPageTextLength))
-            } else {
-                flat.append(contentsOf: utf8)
-            }
+            Self.appendUTF8Safe(pageTexts[i], maxBytes: maxPageTextLength, into: &flat)
             lens[i] = UInt32(flat.count - off)
         }
 
@@ -1297,7 +1292,8 @@ public final class WorkspaceIndex: @unchecked Sendable {
         }
 
         guard isCurrent(generation) else { return }
-        if eligibleEntries.isEmpty && unreferencedNativeDocs > 0 {
+        let hasUnreferenced = lock.withLock { unreferencedNativeDocs > 0 }
+        if eligibleEntries.isEmpty && hasUnreferenced {
             try? FileManager.default.removeItem(at: cache)
         }
         let memStats = currentMemoryStats()
@@ -1720,7 +1716,13 @@ public final class WorkspaceIndex: @unchecked Sendable {
         } catch {
             return false
         }
-        stdinPipe.fileHandleForWriting.write(jsonData)
+        do {
+            try stdinPipe.fileHandleForWriting.write(contentsOf: jsonData)
+        } catch {
+            if proc.isRunning { proc.terminate() }
+            proc.waitUntilExit()
+            return false
+        }
         try? stdinPipe.fileHandleForWriting.close()
 
         // Event-driven wait via terminationHandler semaphore (zero polling wakeups)
@@ -1851,12 +1853,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
                                 let text = pdf.page(at: pIdx)?.string ?? ""
                                 let startOff = flatScratch.count
                                 offsetsScratch.append(startOff)
-                                let utf8 = text.utf8
-                                if utf8.count > Self.maxPageTextLength {
-                                    flatScratch.append(contentsOf: utf8.prefix(Self.maxPageTextLength))
-                                } else {
-                                    flatScratch.append(contentsOf: utf8)
-                                }
+                                Self.appendUTF8Safe(text, maxBytes: Self.maxPageTextLength, into: &flatScratch)
                                 lensScratch.append(UInt32(flatScratch.count - startOff))
                                 ptrsScratch.append(nil)
                             }
@@ -1927,6 +1924,7 @@ public final class WorkspaceIndex: @unchecked Sendable {
             snap.currentFileName = nil
         }
 
+        var finishInvoked = false
         let finishOK: Int32 = lock.withLock {
             guard workspaceGeneration == generation, !Task.isCancelled else { return -1 }
             // Unmap/clear previous nativeIndex BEFORE replacing cache file cleanly and reloading mmap
@@ -1939,11 +1937,12 @@ public final class WorkspaceIndex: @unchecked Sendable {
             entriesByDocIdx.removeAll(keepingCapacity: false)
             unreferencedNativeDocs = 0
             isSortedDirty = false
+            finishInvoked = true
             return cacheURL.path.withCString { cFinal in
                 ir_stream_writer_finish(writer, cFinal)
             }
         }
-        finished = true // finish() either succeeded or freed writer + unlinked tmp
+        finished = finishInvoked // finish() either succeeded or freed writer + unlinked tmp
         guard finishOK == 0 else { return false }
 
         return loadNativeCacheFile(cacheURL, pathsByIdentity: pathsByIdentity, generation: generation, replaceExisting: true)
@@ -2074,6 +2073,40 @@ public final class WorkspaceIndex: @unchecked Sendable {
         }
     }
     #endif
+
+    internal static func utf8SafePrefixLength(_ utf8: String.UTF8View, maxBytes: Int) -> Int {
+        let total = utf8.count
+        guard total > maxBytes else { return total }
+        guard maxBytes > 0 else { return 0 }
+        if let fastLen = utf8.withContiguousStorageIfAvailable({ buf -> Int in
+            var len = maxBytes
+            while len > 0 && (buf[len] & 0xC0) == 0x80 {
+                len -= 1
+            }
+            return len
+        }) {
+            return fastLen
+        }
+        var cut = utf8.index(utf8.startIndex, offsetBy: maxBytes)
+        while cut > utf8.startIndex && (utf8[cut] & 0xC0) == 0x80 {
+            cut = utf8.index(before: cut)
+        }
+        return utf8.distance(from: utf8.startIndex, to: cut)
+    }
+
+    @inline(__always)
+    private static func appendUTF8Safe(_ s: String, maxBytes: Int, into out: inout [UInt8]) {
+        let utf8 = s.utf8
+        let total = utf8.count
+        if total <= maxBytes {
+            out.append(contentsOf: utf8)
+            return
+        }
+        let len = utf8SafePrefixLength(utf8, maxBytes: maxBytes)
+        if len > 0 {
+            out.append(contentsOf: utf8.prefix(len))
+        }
+    }
 
     private func isCurrent(_ generation: UUID) -> Bool {
         !Task.isCancelled && lock.withLock { workspaceGeneration == generation }

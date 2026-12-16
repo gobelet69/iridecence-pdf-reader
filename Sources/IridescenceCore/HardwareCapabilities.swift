@@ -118,7 +118,7 @@ public final class HardwareCapabilities: @unchecked Sendable {
 
     public let staticProfile: StaticHardwareProfile
 
-    private struct State: @unchecked Sendable {
+    private struct State: Sendable {
         var conditions: DynamicSystemConditions
         var observers: [UUID: @Sendable (DynamicSystemConditions) -> Void] = [:]
     }

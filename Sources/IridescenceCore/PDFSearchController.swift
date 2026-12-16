@@ -75,6 +75,10 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         setupViews()
     }
 
+    deinit {
+        workspaceSearchTask?.cancel()
+    }
+
     private func setupViews() {
         searchField.placeholderString = "Search in document…"
         searchField.delegate = self
@@ -169,8 +173,9 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         searchGeneration = UUID()
         workspaceSearchTask?.cancel()
         workspaceSearchTask = nil
-        if let doc = activeSearchDocument, doc.isFinding {
-            doc.cancelFindString()
+        if let doc = activeSearchDocument {
+            if doc.isFinding { doc.cancelFindString() }
+            if doc.delegate === self { doc.delegate = nil }
         }
         activeSearchDocument = nil
         hoverCoordinator.clear(in: outlineView)
@@ -231,8 +236,9 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
         searchGeneration = generation
         workspaceSearchTask?.cancel()
         workspaceSearchTask = nil
-        if let prevDoc = activeSearchDocument, prevDoc.isFinding {
-            prevDoc.cancelFindString()
+        if let prevDoc = activeSearchDocument {
+            if prevDoc.isFinding { prevDoc.cancelFindString() }
+            if prevDoc.delegate === self { prevDoc.delegate = nil }
         }
         activeSearchDocument = nil
         hoverCoordinator.clear(in: outlineView)
@@ -376,28 +382,38 @@ public final class PDFSearchController: NSObject, NSOutlineViewDataSource, NSOut
 
     nonisolated public func didMatchString(_ instance: PDFSelection) {
         nonisolated(unsafe) let matchedSelection = instance
-        MainActor.assumeIsolated {
-            guard let doc = activeSearchDocument, doc === pdfView?.document else { return }
-            guard results.count < Self.maxResultsCap else {
+        let handleMatch: @MainActor () -> Void = { [weak self] in
+            guard let self, let doc = self.activeSearchDocument, doc === self.pdfView?.document else { return }
+            guard self.results.count < Self.maxResultsCap else {
                 doc.cancelFindString()
                 return
             }
             matchedSelection.color = .systemYellow
             let item = Self.buildResultItem(from: matchedSelection, in: doc)
-            results.append(item)
-            if results.count % 20 == 0 {
-                outlineView.reloadData()
-                updateVisibilityAfterSearch(isSearchingAsync: true)
+            self.results.append(item)
+            if self.results.count % 20 == 0 {
+                self.outlineView.reloadData()
+                self.updateVisibilityAfterSearch(isSearchingAsync: true)
             }
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { handleMatch() }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { handleMatch() } }
         }
     }
 
     nonisolated public func documentDidEndDocumentFind(_ notification: Notification) {
-        MainActor.assumeIsolated {
-            guard let doc = activeSearchDocument, doc === pdfView?.document else { return }
-            pdfView?.highlightedSelections = results.compactMap(\.selection)
-            outlineView.reloadData()
-            updateVisibilityAfterSearch(isSearchingAsync: false)
+        let handleEnd: @MainActor () -> Void = { [weak self] in
+            guard let self, let doc = self.activeSearchDocument, doc === self.pdfView?.document else { return }
+            self.pdfView?.highlightedSelections = self.results.compactMap(\.selection)
+            self.outlineView.reloadData()
+            self.updateVisibilityAfterSearch(isSearchingAsync: false)
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { handleEnd() }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { handleEnd() } }
         }
     }
 

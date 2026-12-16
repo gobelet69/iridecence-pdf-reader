@@ -134,17 +134,19 @@ public final class OCRService: NSObject {
                 }
             }
 
-            let handler: VNImageRequestHandler
-            if let pb = reusedBuffer {
-                defer {
-                    if AdaptiveResourcePolicy.shared.currentBudgets.keepOCRScratchBuffer {
-                        scratchMutex.withLock { state in
-                            state.pixelBuffer = pb
-                            state.width = width
-                            state.height = height
-                        }
+            defer {
+                if let pb = reusedBuffer,
+                   AdaptiveResourcePolicy.shared.currentBudgets.keepOCRScratchBuffer {
+                    scratchMutex.withLock { state in
+                        state.pixelBuffer = pb
+                        state.width = width
+                        state.height = height
                     }
                 }
+            }
+
+            let handler: VNImageRequestHandler
+            if let pb = reusedBuffer {
                 CVPixelBufferLockBaseAddress(pb, [])
                 defer { CVPixelBufferUnlockBaseAddress(pb, []) }
                 guard let base = CVPixelBufferGetBaseAddress(pb) else {

@@ -36,7 +36,7 @@ public struct ResourceBudgets: Sendable, Equatable {
 
 /// Computes adaptive memory, concurrency, caching, and thermal budgets dynamically from
 /// `StaticHardwareProfile` and live `DynamicSystemConditions` across all Apple Silicon Macs (8 GB–128+ GB).
-public final class AdaptiveResourcePolicy: @unchecked Sendable {
+public final class AdaptiveResourcePolicy: Sendable {
     public static let shared = AdaptiveResourcePolicy()
 
     private let capabilities: HardwareCapabilities

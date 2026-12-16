@@ -31,9 +31,43 @@ private func normalizeLogicalPath(_ path: String) -> String {
     return s.isEmpty ? "/" : s
 }
 
+private func appendUTF8Safe(_ s: String, maxBytes: Int, into out: inout [UInt8]) {
+    let utf8 = s.utf8
+    let total = utf8.count
+    if total <= maxBytes {
+        out.append(contentsOf: utf8)
+        return
+    }
+    guard maxBytes > 0 else { return }
+    let didFast: Bool = utf8.withContiguousStorageIfAvailable { buf in
+        var len = maxBytes
+        while len > 0 && (buf[len] & 0xC0) == 0x80 {
+            len -= 1
+        }
+        if len > 0 {
+            out.append(contentsOf: buf[0..<len])
+        }
+        return true
+    } ?? false
+    if !didFast {
+        var cut = utf8.index(utf8.startIndex, offsetBy: maxBytes)
+        while cut > utf8.startIndex && (utf8[cut] & 0xC0) == 0x80 {
+            cut = utf8.index(before: cut)
+        }
+        let len = utf8.distance(from: utf8.startIndex, to: cut)
+        if len > 0 {
+            out.append(contentsOf: utf8.prefix(len))
+        }
+    }
+}
+
 @main
 enum IridescenceIndexerMain {
     static func main() {
+        exit(run())
+    }
+
+    private static func run() -> Int32 {
         signal(SIGTERM, handleSignal)
         signal(SIGINT, handleSignal)
         signal(SIGPIPE, SIG_IGN)
@@ -42,7 +76,7 @@ enum IridescenceIndexerMain {
         guard !stdinData.isEmpty,
               let manifest = try? JSONDecoder().decode(IndexerManifest.self, from: stdinData) else {
             fputs("IridescenceIndexer: invalid JSON manifest on stdin\n", stderr)
-            exit(2)
+            return 2
         }
 
         let outputURL = URL(fileURLWithPath: manifest.outputCachePath)
@@ -51,7 +85,7 @@ enum IridescenceIndexerMain {
 
         guard let writer = tmpURL.path.withCString({ ir_stream_writer_open($0) }) else {
             fputs("IridescenceIndexer: failed to open stream writer at \(tmpURL.path)\n", stderr)
-            exit(3)
+            return 3
         }
         var committed = false
         defer {
@@ -71,7 +105,7 @@ enum IridescenceIndexerMain {
                 var docByPath: [String: UInt32] = [:]
                 docByPath.reserveCapacity(Int(docCount))
                 for d in 0..<docCount {
-                    if gStopRequested != 0 { exit(4) }
+                    if gStopRequested != 0 { return 4 }
                     var pPtr: UnsafePointer<CChar>?
                     var pLen: UInt32 = 0
                     if ir_index_get_doc_meta(srcIdx, d, &pPtr, &pLen, nil, nil, nil, nil) == 0,
@@ -83,10 +117,10 @@ enum IridescenceIndexerMain {
                     }
                 }
                 for p in manifest.unchangedPaths.sorted() {
-                    if gStopRequested != 0 { exit(4) }
+                    if gStopRequested != 0 { return 4 }
                     if let dIdx = docByPath[p] ?? docByPath[normalizeLogicalPath(p)] {
                         if ir_stream_writer_copy_doc(writer, srcIdx, dIdx) != 0 {
-                            exit(5)
+                            return 5
                         }
                     }
                 }
@@ -190,13 +224,7 @@ enum IridescenceIndexerMain {
                                 let text = pdf.page(at: pIdx)?.string ?? ""
                                 let startOff = flatScratch.count
                                 offsets.append(startOff)
-                                let utf8 = text.utf8
-                                let maxLen = Int(IR_MAX_PAGE_TEXT_LEN)
-                                if utf8.count > maxLen {
-                                    flatScratch.append(contentsOf: utf8.prefix(maxLen))
-                                } else {
-                                    flatScratch.append(contentsOf: utf8)
-                                }
+                                appendUTF8Safe(text, maxBytes: Int(IR_MAX_PAGE_TEXT_LEN), into: &flatScratch)
                                 lens.append(UInt32(flatScratch.count - startOff))
                                 ptrs.append(nil)
                             }
@@ -245,14 +273,14 @@ enum IridescenceIndexerMain {
             }
 
             if state.failed || gStopRequested != 0 {
-                exit(6)
+                return 6
             }
         }
 
         let finalDocCount = ir_stream_writer_doc_count(writer)
         if finalDocCount == 0 {
             // No valid docs extracted; clean abort without creating an empty cache over nothing.
-            exit(0)
+            return 0
         }
 
         // Quick self-check finish -> atomically publishes outputURL
@@ -261,7 +289,7 @@ enum IridescenceIndexerMain {
         }
         committed = true
         if rc != 0 {
-            exit(7)
+            return 7
         }
 
         // Validate published file header + structure via mmap check before exiting
@@ -269,7 +297,7 @@ enum IridescenceIndexerMain {
             defer { ir_index_destroy(verifyIdx) }
             if outputURL.path.withCString({ ir_index_load_iridx1_mmap(verifyIdx, $0) }) != 0 {
                 unlink(outputURL.path)
-                exit(8)
+                return 8
             }
         }
         if ProcessInfo.processInfo.environment["IRIDESCENCE_INDEXER_STATS"] == "1" {
@@ -288,6 +316,6 @@ enum IridescenceIndexerMain {
             fputs(String(format: "HELPER_STATS docs=%u phys=%.2f MB peak=%.2f MB max_rss=%.2f MB\n",
                          finalDocCount, physMB, peakMB, rssMB), stderr)
         }
-        exit(0)
+        return 0
     }
 }
