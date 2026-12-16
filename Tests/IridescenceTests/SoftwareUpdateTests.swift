@@ -204,6 +204,17 @@ final class SoftwareUpdateTests: XCTestCase {
         XCTAssertFalse(autoToggle.isEnabled)
         XCTAssertFalse(betaToggle.isEnabled)
 
+        // Verify clicking the pre-release toggle updates SettingsManager even when auto-check is unchanged
+        let prevBeta = SettingsManager.shared.receivePrereleaseUpdates
+        defer { SettingsManager.shared.receivePrereleaseUpdates = prevBeta }
+        betaToggle.isEnabled = true
+        betaToggle.performClick(nil)
+        XCTAssertEqual(SettingsManager.shared.receivePrereleaseUpdates, !prevBeta)
+        betaToggle.isEnabled = true
+        betaToggle.performClick(nil)
+        XCTAssertEqual(SettingsManager.shared.receivePrereleaseUpdates, prevBeta)
+        betaToggle.isEnabled = false
+
         XCTAssertTrue(
             containsLabelText(
                 "Get early access to upcoming features and improvements. Pre-release versions may be less stable.",

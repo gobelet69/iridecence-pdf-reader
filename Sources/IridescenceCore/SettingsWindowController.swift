@@ -1075,11 +1075,13 @@ public final class SettingsWindowController: NSObject {
 
     @objc private func updatePreferenceChanged(_ sender: Any?) {
         let mgr = SoftwareUpdateManager.shared
-        if let autoBtn = chkAutoCheckUpdates {
-            mgr.automaticallyChecksForUpdates = (autoBtn.state == .on)
+        let autoOn = chkAutoCheckUpdates.map { $0.state == .on }
+        let betaOn = chkPrereleaseUpdates.map { $0.state == .on }
+        if let autoOn, mgr.automaticallyChecksForUpdates != autoOn {
+            mgr.automaticallyChecksForUpdates = autoOn
         }
-        if let betaBtn = chkPrereleaseUpdates {
-            mgr.channel = (betaBtn.state == .on) ? .prerelease : .stable
+        if let betaOn {
+            mgr.channel = betaOn ? .prerelease : .stable
         }
         syncUpdateControls()
     }

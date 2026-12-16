@@ -346,12 +346,16 @@ public final class SoftwareUpdateManager: NSObject {
         set {
             #if canImport(Sparkle)
             if let updater = updaterController?.updater {
+                guard updater.automaticallyChecksForUpdates != newValue else { return }
                 updater.automaticallyChecksForUpdates = newValue
                 AppLogger.shared.log(.updates, "Automatic update checks set to \(newValue)")
                 notifyStateChanged()
                 return
             }
             #endif
+            guard SettingsManager.shared.bool(forKey: SettingsKeys.automaticallyCheckForUpdates, default: true) != newValue else {
+                return
+            }
             SettingsManager.shared.set(newValue, forKey: SettingsKeys.automaticallyCheckForUpdates)
             notifyStateChanged()
         }

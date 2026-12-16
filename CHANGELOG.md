@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.6.2] - 2026-12-16
+
+- Fixed the **Receive pre-release updates** toggle in Settings → Updates being immediately reset by synchronous state sync when toggled.
+
 ## [2.6.1] - 2026-12-16
 
 - Verification release for live Sparkle 2 updates and differential `.delta` delivery from `v2.6.0`.
