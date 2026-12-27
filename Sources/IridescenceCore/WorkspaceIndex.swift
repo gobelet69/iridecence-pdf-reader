@@ -213,8 +213,16 @@ public final class WorkspaceIndex: @unchecked Sendable {
 
     public func indexWorkspaceDirectory(_ rootPath: String, generation: UUID,
                                         legacyCache: URL = WorkspaceIndex.defaultCacheURL()) {
+        // Long-lived utility tasks can scan many roots before their outer pool drains.
+        // Release temporary directory metadata and cache mappings after each root.
+        autoreleasepool {
+            indexLocalPDFs(rootPath, generation: generation, legacyCache: legacyCache)
+        }
+    }
+
+    private func indexLocalPDFs(_ rootPath: String, generation: UUID, legacyCache: URL) {
         guard isCurrent(generation) else { return }
-        let pdfPaths = WorkspaceNode.collectAllPDFPaths(in: rootPath)
+        let pdfPaths = WorkspaceNode.collectAllPDFPaths(in: rootPath, onlyLocallyAvailable: true)
         guard isCurrent(generation) else { return }
 
         // Match the exact files the workspace exposes, including linked folders.

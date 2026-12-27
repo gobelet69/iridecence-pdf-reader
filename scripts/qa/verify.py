@@ -86,7 +86,7 @@ def build():
     report['layout_warnings'] = tests.count('Conflicting constraints detected')
     if report['layout_warnings'] > 1:
         raise ValueError('additional layout conflicts')
-    if len(names) < 57 or 'testNativeFilesAndDuplicatesAreAtomic' not in names:
+    if len(names) < 58 or 'testNativeFilesAndDuplicatesAreAtomic' not in names:
         raise ValueError('incomplete test discovery')
     passed()
     begin('xcode-and-signature')

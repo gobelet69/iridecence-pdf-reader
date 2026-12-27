@@ -158,6 +158,22 @@ final class DailyActionsTests: XCTestCase {
         XCTAssertFalse(ReaderFile(placeholder.path).available(using: SystemICloudProviderBackend()))
     }
 
+    func testIndexExcludesCloudPlaceholderUntilMaterialized() throws {
+        let root = try fixtures()
+        let folder = root.appendingPathComponent("Cloud")
+        let placeholder = folder.appendingPathComponent(".Lesson.pdf.icloud")
+        let file = folder.appendingPathComponent("Lesson.pdf")
+        // A parseable placeholder makes an accidental PDFKit open observable.
+        makePDF(placeholder)
+        let index = WorkspaceIndex()
+        let cache = root.appendingPathComponent("index.bin")
+        index.indexWorkspaceDirectory(folder.path, generation: index.beginWorkspace(), legacyCache: cache)
+        XCTAssertTrue(index.allDocuments().isEmpty)
+        try FileManager.default.moveItem(at: placeholder, to: file)
+        index.indexWorkspaceDirectory(folder.path, generation: index.beginWorkspace(), legacyCache: cache)
+        XCTAssertEqual(index.allDocuments().count, 1)
+    }
+
     func testMultiPageReferenceKeepsExactText() throws {
         let file = try fixtures().appendingPathComponent("Les notes.pdf")
         makePDF(file)
