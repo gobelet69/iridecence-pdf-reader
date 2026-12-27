@@ -139,10 +139,15 @@ final class DailyActionsTests: XCTestCase {
             readingFill[theme] = try fill(0, in: render(theme, state: "reading"))
             XCTAssertTrue(try icon(0) === unselected)
         }
+        let pdfIcon = try icon(2)
         try click(2, .command)
         XCTAssertEqual(view.selectedRowIndexes, [2])
-        let checked = try icon(2)
-        XCTAssertFalse(checked === unselected)
+        XCTAssertTrue(try icon(2) === pdfIcon)
+        for theme in ["light", "dark"] {
+            let pixels = try render(theme, state: "single")
+            XCTAssertEqual(try fill(0, in: pixels), try fill(1, in: pixels))
+            XCTAssertEqual(try fill(2, in: pixels), readingFill[theme])
+        }
         try click(0, .command)
         XCTAssertEqual(view.selectedRowIndexes, [0, 2])
         sidebar.revealFile(atPath: root.appendingPathComponent("1 Énoncé.pdf").path)
@@ -164,9 +169,9 @@ final class DailyActionsTests: XCTestCase {
             let pixels = try render(theme, state: "selection")
             let reading = try XCTUnwrap(readingFill[theme])
             let plain = try fill(1, in: pixels)
-            XCTAssertFalse(try icon(1) === checked)
+            let document = try XCTUnwrap(icon(1).tiffRepresentation)
             for row in [0, 2, 3] {
-                XCTAssertTrue(try icon(row) === checked)
+                XCTAssertEqual(try icon(row).tiffRepresentation, document)
                 let marked = try fill(row, in: pixels)
                 XCTAssertEqual(marked, reading, "Row \(row) should use the reading highlight in \(theme) mode")
                 XCTAssertGreaterThan(max(abs(plain.redComponent - marked.redComponent),
@@ -180,13 +185,14 @@ final class DailyActionsTests: XCTestCase {
         XCTAssertEqual(header.accessibilityValue() as? String, "Exemples")
         XCTAssertEqual(view.selectedRowIndexes, [1])
         XCTAssertEqual(opens.last, "2 Correctif.pdf")
-        XCTAssertFalse(try icon(1) === checked)
+        let currentIcon = try icon(1)
         try click(1, .command)
-        XCTAssertTrue(try icon(1) === checked)
+        XCTAssertTrue(try icon(1) === currentIcon)
+        XCTAssertTrue(sidebar.workspaceList.choosingFiles)
         try click(1, .command)
         XCTAssertTrue(view.selectedRowIndexes.isEmpty)
         sidebar.revealFile(atPath: root.appendingPathComponent("3 Annexes.pdf").path)
-        XCTAssertFalse(try icon(2) === checked)
+        XCTAssertFalse(sidebar.workspaceList.choosingFiles)
     }
 
     func testSidebarMultipleSelectionAndDragBoard() throws {

@@ -141,24 +141,6 @@ final class WorkspaceOutlineView: NSOutlineView {
     }
 }
 
-private final class WorkspaceFileCell: NSView {
-    let icon = NSImageView()
-    private var normalImage: NSImage?
-    private var normalTint: NSColor?
-    private static let check = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)
-
-    func configureSelection(_ selected: Bool) {
-        normalImage = icon.image
-        normalTint = icon.contentTintColor
-        showSelection(selected)
-    }
-
-    func showSelection(_ selected: Bool) {
-        icon.image = selected ? Self.check : normalImage
-        icon.contentTintColor = selected ? .labelColor : normalTint
-    }
-}
-
 @MainActor
 public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let workspaceList: WorkspaceOutlineView
@@ -690,9 +672,9 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
     public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? WorkspaceNode else { return nil }
 
-        let cell = WorkspaceFileCell(frame: NSRect(x: 0, y: 0, width: 210, height: 28))
+        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: 28))
 
-        let iconView = cell.icon
+        let iconView = NSImageView()
         iconView.translatesAutoresizingMaskIntoConstraints = false
         let symbolName = node.isDirectory ? "folder" : "doc.richtext"
         if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
@@ -784,8 +766,6 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
             trailingConstraint
         ])
 
-        let row = outlineView.row(forItem: item)
-        cell.configureSelection(workspaceList.choosingFiles && row >= 0 && outlineView.isRowSelected(row))
         return cell
     }
 
@@ -816,7 +796,6 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         outlineView.enumerateAvailableRowViews { row, index in
             guard index >= 0 else { return }
             (row as? GlassTableRowView)?.showsFileChoice = picking
-            (row.view(atColumn: 0) as? WorkspaceFileCell)?.showSelection(picking && outlineView.isRowSelected(index))
             row.needsDisplay = true
         }
     }

@@ -58,7 +58,8 @@ public final class GlassTableRowView: NSTableRowView {
     public override func drawBackground(in dirtyRect: NSRect) {
         guard bounds.width > 12, bounds.height > 4 else { return }
         let inset = capsuleRect()
-        if usesWorkspaceSelection && ((showsFileChoice && isSelected) || marksActiveDocument) {
+        // While choosing files, only highlight the rows that an action will target.
+        if usesWorkspaceSelection && (showsFileChoice ? isSelected : marksActiveDocument) {
             let path = NSBezierPath(roundedRect: inset, xRadius: UIConstants.radiusRow, yRadius: UIConstants.radiusRow)
             NSColor.labelColor.withAlphaComponent(0.075).setFill()
             path.fill()
@@ -74,7 +75,7 @@ public final class GlassTableRowView: NSTableRowView {
                 NSColor.secondaryLabelColor.setStroke()
                 path.stroke()
             }
-        } else if marksActiveDocument || (usesActiveBezelSelection && isSelected) {
+        } else if (!usesWorkspaceSelection && marksActiveDocument) || (usesActiveBezelSelection && isSelected) {
             ReaderAppearance.drawActiveControl(in: inset, radius: 6, pixel: 1 / (window?.backingScaleFactor ?? 1))
         } else if isHovered && !isSelected {
             ReaderAppearance.drawHover(in: inset, radius: UIConstants.radiusRow)
