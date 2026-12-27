@@ -9,6 +9,60 @@ private final class WorkspaceHeaderButton: ReaderChromeButton {
     }
 }
 
+/// Keep AppKit's normal click, drag, keyboard and disclosure tracking. A
+/// modified file click changes only the selection, even when it leaves one row.
+private final class WorkspaceOutlineView: NSOutlineView {
+    private var rangeAnchor: String?
+
+    override func mouseDown(with event: NSEvent) {
+        let index = row(at: convert(event.locationInWindow, from: nil))
+        let flags = event.modifierFlags
+        guard index >= 0, let node = item(atRow: index) as? WorkspaceNode,
+              !node.isDirectory, !flags.contains(.control) else {
+            super.mouseDown(with: event)
+            return
+        }
+        guard !flags.intersection([.command, .shift]).isEmpty else {
+            rangeAnchor = node.logicalPath
+            super.mouseDown(with: event)
+            return
+        }
+        window?.makeFirstResponder(self)
+        if flags.contains(.shift) {
+            // The folder watcher may have rebuilt every node since the last click.
+            let anchor = selectedRowIndexes.first { (item(atRow: $0) as? WorkspaceNode)?.logicalPath == rangeAnchor }
+            let start = anchor ?? (selectedRow >= 0 ? selectedRow : index)
+            rangeAnchor = (item(atRow: start) as? WorkspaceNode)?.logicalPath
+            selectRowIndexes(IndexSet(integersIn: min(start, index)...max(start, index)),
+                             byExtendingSelection: flags.contains(.command))
+        } else if isRowSelected(index) {
+            deselectRow(index)
+            if rangeAnchor == node.logicalPath { rangeAnchor = nil }
+        } else {
+            rangeAnchor = node.logicalPath
+            selectRowIndexes(IndexSet(integer: index), byExtendingSelection: true)
+        }
+    }
+}
+
+private final class WorkspaceFileCell: NSView {
+    let icon = NSImageView()
+    private var normalImage: NSImage?
+    private var normalTint: NSColor?
+    private static let check = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)
+
+    func configureSelection(_ selected: Bool) {
+        normalImage = icon.image
+        normalTint = icon.contentTintColor
+        showSelection(selected)
+    }
+
+    func showSelection(_ selected: Bool) {
+        icon.image = selected ? Self.check : normalImage
+        icon.contentTintColor = selected ? .labelColor : normalTint
+    }
+}
+
 @MainActor
 public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     public let outlineView: NSOutlineView
@@ -25,6 +79,7 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
     public var onRequestICloudDownload: ((URL) -> Void)?
 
     private let workspaceHeader = WorkspaceHeaderButton()
+    private let selectionCount = NSTextField(labelWithString: "")
     private var activeDocumentKey: String?
     private let hoverCoordinator = HoverCoordinator()
     private var suppressSelectionCallback = false
@@ -33,7 +88,7 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
     private var debounceReloadWorkItem: DispatchWorkItem?
 
     public override init() {
-        self.outlineView = NSOutlineView(frame: NSRect(x: 0, y: 0, width: 230, height: 680))
+        self.outlineView = WorkspaceOutlineView(frame: NSRect(x: 0, y: 0, width: 230, height: 680))
         self.scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 230, height: 680))
         self.containerView = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 230, height: 740))
         self.headerLabel = NSTextField(labelWithString: "WORKSPACE")
@@ -66,6 +121,7 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         outlineView.delegate = self
         outlineView.dataSource = self
         outlineView.allowsMultipleSelection = true
+        outlineView.allowsEmptySelection = true
         outlineView.setAccessibilityLabel("Workspace files")
         outlineView.setDraggingSourceOperationMask(.copy, forLocal: false)
         outlineView.setDraggingSourceOperationMask([], forLocal: true)
@@ -133,7 +189,10 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         chooser.contentTintColor = .secondaryLabelColor
         chooser.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .medium)
 
-        for view in [workspaceIcon, headerLabel, chooser] {
+        selectionCount.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        selectionCount.textColor = .labelColor
+        selectionCount.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for view in [workspaceIcon, headerLabel, chooser, selectionCount] {
             view.setAccessibilityElement(false)
             view.translatesAutoresizingMaskIntoConstraints = false
             header.addSubview(view)
@@ -181,7 +240,9 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
             chooser.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             chooser.widthAnchor.constraint(equalToConstant: 18),
             chooser.heightAnchor.constraint(equalToConstant: 18),
-            chooser.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -12),
+            chooser.trailingAnchor.constraint(lessThanOrEqualTo: selectionCount.leadingAnchor, constant: -4),
+            selectionCount.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -10),
+            selectionCount.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             separator.bottomAnchor.constraint(equalTo: headerRow.bottomAnchor),
             separator.leadingAnchor.constraint(equalTo: headerRow.leadingAnchor),
@@ -267,6 +328,7 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         )
         root.loadChildrenSynchronously()
         applyActiveDownloadStates(in: root)
+        outlineView.deselectAll(nil)
         self.rootNode = root
         outlineView.reloadData()
 
@@ -431,7 +493,8 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
 
     /// Expands parent folders and highlights the row corresponding to `filePath` in the workspace tree.
     public func revealFile(atPath filePath: String) {
-        guard let root = rootNode else { return }
+        // An automatic reveal must not consume a batch or reset the Shift anchor.
+        guard outlineView.numberOfSelectedRows <= 1, let root = rootNode else { return }
         let targetCanon = ICloudCoordinator.canonicalLogicalKey(for: URL(fileURLWithPath: filePath))
         guard !targetCanon.isEmpty else { return }
 
@@ -456,8 +519,6 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         }
 
         guard let chain = findChain(in: root, depth: 0), !chain.isEmpty else { return }
-        outlineView.reloadData()
-
         suppressSelectionCallback = true
         defer { suppressSelectionCallback = false }
 
@@ -468,7 +529,9 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         if let leaf = chain.last {
             let row = outlineView.row(forItem: leaf)
             if row >= 0 {
-                outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                if !outlineView.isRowSelected(row) {
+                    outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                }
                 outlineView.scrollRowToVisible(row)
             }
         }
@@ -511,6 +574,7 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
 
     public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         let rowView = GlassTableRowView()
+        rowView.usesWorkspaceSelection = true
         rowView.marksActiveDocument = isActiveDocument(item)
         let idx = outlineView.row(forItem: item)
         if idx >= 0 && idx == hoverCoordinator.currentRow {
@@ -522,9 +586,9 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
     public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? WorkspaceNode else { return nil }
 
-        let cell = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: 28))
+        let cell = WorkspaceFileCell(frame: NSRect(x: 0, y: 0, width: 210, height: 28))
 
-        let iconView = NSImageView()
+        let iconView = cell.icon
         iconView.translatesAutoresizingMaskIntoConstraints = false
         let symbolName = node.isDirectory ? "folder" : "doc.richtext"
         if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
@@ -616,6 +680,8 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
             trailingConstraint
         ])
 
+        let row = outlineView.row(forItem: item)
+        cell.configureSelection(row >= 0 && outlineView.isRowSelected(row))
         return cell
     }
 
@@ -641,6 +707,14 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
     }
 
     public func outlineViewSelectionDidChange(_ notification: Notification) {
+        let count = outlineView.numberOfSelectedRows
+        selectionCount.stringValue = count > 1 ? "\(count) selected" : ""
+        workspaceHeader.setAccessibilityValue(count > 1 ? "\(headerLabel.stringValue), \(count) selected" : headerLabel.stringValue)
+        outlineView.enumerateAvailableRowViews { row, index in
+            guard index >= 0 else { return }
+            (row.view(atColumn: 0) as? WorkspaceFileCell)?.showSelection(outlineView.isRowSelected(index))
+            row.needsDisplay = true
+        }
         // Mouse selection happens before AppKit knows whether this is a drag.
         guard !suppressSelectionCallback, NSApp.currentEvent?.type == .keyDown,
               NSApp.currentEvent?.modifierFlags.intersection([.command, .shift, .control]).isEmpty == true,

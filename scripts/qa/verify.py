@@ -80,14 +80,19 @@ def build():
     run('swift', 'build', '--scratch-path', scratch / 'swift')
     passed()
     begin('xctest')
-    tests = run('swift', 'test', '--scratch-path', scratch / 'swift', env=isolated(work / 'unit'))
+    unit = work / 'unit'
+    tests = run('swift', 'test', '--scratch-path', scratch / 'swift',
+                env=dict(isolated(unit), READER_SELECTION_QA=str(unit / 'shots')))
     names = re.findall(r"Test Case '.*? (test\w+)\]' passed", tests)
     report['passed_tests'] = names
     report['layout_warnings'] = tests.count('Conflicting constraints detected')
     if report['layout_warnings'] > 1:
         raise ValueError('additional layout conflicts')
-    if len(names) < 58 or 'testNativeFilesAndDuplicatesAreAtomic' not in names:
+    if len(names) < 59 or not {'testNativeFilesAndDuplicatesAreAtomic', 'testWorkspaceClickSelection'} <= set(names):
         raise ValueError('incomplete test discovery')
+    (out / 'shots').mkdir(exist_ok=True)
+    for name in ('selection-light.png', 'selection-dark.png'):
+        shutil.copyfile(unit / 'shots' / name, out / 'shots' / name)
     passed()
     begin('xcode-and-signature')
     run('./build_app.sh', '--bundle-only', env=dict(BUILD_DIR=os.environ.get('BUILD_DIR', str(scratch / 'xcode')),

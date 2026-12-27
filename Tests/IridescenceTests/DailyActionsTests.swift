@@ -66,6 +66,109 @@ final class DailyActionsTests: XCTestCase {
         XCTAssertNil(manager.session(for: placeholder))
     }
 
+    func testWorkspaceClickSelection() throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let root = try fixtures().appendingPathComponent("Exemples")
+        for filename in ["1 Énoncé.pdf", "2 Correctif.pdf", "3 Annexes.pdf", "4 Exercices.pdf"] {
+            makePDF(root.appendingPathComponent(filename))
+        }
+        let sidebar = WorkspaceOutlineController()
+        let view = sidebar.outlineView
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 240),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = sidebar.containerView
+        defer { window.close() }
+        sidebar.loadWorkspace(rootURL: root)
+        sidebar.containerView.layoutSubtreeIfNeeded()
+        var opens: [String] = []
+        sidebar.onSelectPDF = { [weak sidebar] url in
+            opens.append(url.lastPathComponent)
+            sidebar?.markActiveDocument(atPath: url.path)
+            sidebar?.revealFile(atPath: url.path)
+        }
+        func click(_ row: Int, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            let frame = view.rect(ofRow: row)
+            let point = view.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            if modifiers.isEmpty {
+                // AppKit tracks plain clicks against the live mouse. In an offscreen
+                // window dispatch the same single-row selection and target/action.
+                view.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                XCTAssertTrue(view.sendAction(view.action, to: view.target))
+            } else {
+                view.mouseDown(with: try event(.leftMouseDown))
+            }
+        }
+        func icon(_ row: Int) throws -> NSImage {
+            let cell = try XCTUnwrap(view.view(atColumn: 0, row: row, makeIfNecessary: true))
+            return try XCTUnwrap(cell.subviews.compactMap { $0 as? NSImageView }.first?.image)
+        }
+        let header = try XCTUnwrap(sidebar.headerLabel.superview as? NSButton)
+        let unselected = try icon(0)
+        try click(0)
+        XCTAssertEqual(opens, ["1 Énoncé.pdf"])
+        let checked = try icon(0)
+        XCTAssertFalse(checked === unselected)
+        try click(2, .command)
+        XCTAssertEqual(view.selectedRowIndexes, [0, 2])
+        sidebar.revealFile(atPath: root.appendingPathComponent("1 Énoncé.pdf").path)
+        XCTAssertEqual(view.selectedRowIndexes, [0, 2])
+        try click(2, .command)
+        XCTAssertEqual(view.selectedRowIndexes, [0])
+        XCTAssertEqual(opens.count, 1)
+        try click(0)
+        let before = opens.count
+        try click(3, .shift)
+        XCTAssertEqual(view.selectedRowIndexes, [0, 1, 2, 3])
+        try click(1, .command)
+        XCTAssertEqual(view.selectedRowIndexes, [0, 2, 3])
+        sidebar.reloadCurrentWorkspace()
+        XCTAssertEqual(view.selectedRowIndexes, [0, 2, 3])
+        XCTAssertEqual(opens.count, before)
+        XCTAssertEqual(header.accessibilityValue() as? String, "Exemples, 3 selected")
+        for theme in ["light", "dark"] {
+            window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
+            VisualQAHarness.pumpRunLoop(0.08)
+            let panel = sidebar.containerView
+            let pixels = try XCTUnwrap(panel.bitmapImageRepForCachingDisplay(in: panel.bounds))
+            panel.cacheDisplay(in: panel.bounds, to: pixels)
+            // Sample the empty area to the right of each filename, away from borders.
+            func fill(_ row: Int) throws -> NSColor {
+                let frame = view.rect(ofRow: row)
+                let point = panel.convert(NSPoint(x: frame.maxX - 28, y: frame.midY), from: view)
+                let y = panel.isFlipped ? point.y : panel.bounds.height - point.y
+                return try XCTUnwrap(pixels.colorAt(x: Int(point.x * CGFloat(pixels.pixelsWide) / panel.bounds.width),
+                                                     y: Int(y * CGFloat(pixels.pixelsHigh) / panel.bounds.height))?
+                    .usingColorSpace(.sRGB))
+            }
+            let plain = try fill(1)
+            XCTAssertFalse(try icon(1) === checked)
+            for row in [0, 2, 3] {
+                XCTAssertTrue(try icon(row) === checked)
+                let marked = try fill(row)
+                XCTAssertGreaterThan(max(abs(plain.redComponent - marked.redComponent),
+                                         abs(plain.greenComponent - marked.greenComponent),
+                                         abs(plain.blueComponent - marked.blueComponent)), 0.04)
+            }
+            if let directory = ProcessInfo.processInfo.environment["READER_SELECTION_QA"] {
+                try XCTUnwrap(pixels.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: directory).appendingPathComponent("selection-\(theme).png"))
+            }
+        }
+        try click(2, .shift)
+        XCTAssertEqual(view.selectedRowIndexes, [0, 1, 2])
+        try click(1)
+        XCTAssertEqual(header.accessibilityValue() as? String, "Exemples")
+        XCTAssertEqual(view.selectedRowIndexes, [1])
+        XCTAssertEqual(opens.last, "2 Correctif.pdf")
+    }
+
     func testSidebarMultipleSelectionAndDragBoard() throws {
         let root = try fixtures()
         for filename in ["1.pdf", "2.pdf", "10.pdf"] { makePDF(root.appendingPathComponent(filename)) }

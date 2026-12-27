@@ -10,6 +10,7 @@ public final class GlassTableRowView: NSTableRowView {
     var marksActiveDocument = false {
         didSet { if oldValue != marksActiveDocument { needsDisplay = true } }
     }
+    var usesWorkspaceSelection = false
     var usesNeutralSelection = false
     var usesActiveBezelSelection = false
 
@@ -48,7 +49,7 @@ public final class GlassTableRowView: NSTableRowView {
     }
 
     public override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected, !marksActiveDocument, !usesNeutralSelection, !usesActiveBezelSelection, bounds.width > 12, bounds.height > 4 else { return }
+        guard isSelected, !usesWorkspaceSelection, !marksActiveDocument, !usesNeutralSelection, !usesActiveBezelSelection, bounds.width > 12, bounds.height > 4 else { return }
         ReaderAppearance.drawSelection(in: capsuleRect(), radius: UIConstants.radiusRow,
                                        emphasized: isEmphasized && window?.isKeyWindow == true)
     }
@@ -56,7 +57,14 @@ public final class GlassTableRowView: NSTableRowView {
     public override func drawBackground(in dirtyRect: NSRect) {
         guard bounds.width > 12, bounds.height > 4 else { return }
         let inset = capsuleRect()
-        if usesNeutralSelection && isSelected {
+        if usesWorkspaceSelection && isSelected {
+            let path = NSBezierPath(roundedRect: inset, xRadius: UIConstants.radiusRow, yRadius: UIConstants.radiusRow)
+            NSColor.controlAccentColor.withAlphaComponent(0.26).setFill()
+            path.fill()
+            NSColor.labelColor.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.45).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        } else if usesNeutralSelection && isSelected {
             let path = NSBezierPath(roundedRect: inset, xRadius: UIConstants.radiusRow, yRadius: UIConstants.radiusRow)
             ReaderAppearance.neutralControlFill.setFill()
             path.fill()
