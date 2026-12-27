@@ -2344,11 +2344,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         SoftwareUpdateManager.shared.checkForUpdates(sender)
     }
 
-    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(checkForUpdates(_:)) {
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(checkForUpdates(_:)):
             return SoftwareUpdateManager.shared.canCheckForUpdates
+        case #selector(copyReference(_:)):
+            return contentMode != .home && pdfView?.document?.allowsCopying == true && pdfView?.currentSelection != nil
+        case #selector(copyRegion(_:)), #selector(copyMarkdown(_:)):
+            return contentMode != .home && pdfView?.document?.allowsCopying == true
+        case #selector(nextPDF(_:)), #selector(previousPDF(_:)):
+            return contentMode != .home && pdfView?.document != nil
+        default: return true
         }
-        return true
     }
 
     // MARK: - Native Menu Bar Construction
@@ -2579,19 +2586,5 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         mainMenu.addItem(viewMenuItem)
 
         NSApp.mainMenu = mainMenu
-    }
-}
-
-extension AppDelegate: NSMenuItemValidation {
-    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        switch item.action {
-        case #selector(copyReference(_:)):
-            return contentMode != .home && pdfView?.document?.allowsCopying == true && pdfView?.currentSelection != nil
-        case #selector(copyRegion(_:)), #selector(copyMarkdown(_:)):
-            return contentMode != .home && pdfView?.document?.allowsCopying == true
-        case #selector(nextPDF(_:)), #selector(previousPDF(_:)):
-            return contentMode != .home && pdfView?.document != nil
-        default: return true
-        }
     }
 }
