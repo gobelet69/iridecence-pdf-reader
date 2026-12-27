@@ -171,10 +171,11 @@ public final class MainWindow: NSWindow {
     }
 
     @objc public func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        .copy
+        sender.draggingSource == nil && sender.draggingSourceOperationMask.contains(.copy) ? .copy : []
     }
 
     @objc public func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard draggingEntered(sender) == .copy else { return false }
         let pboard = sender.draggingPasteboard
         guard let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
               !urls.isEmpty else {
@@ -244,6 +245,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private var savedLeftCollapsedBeforeFocus = false
     private var savedRightCollapsedBeforeFocus = false
+    private var regionPicker: RegionPicker?
+    private var folderNavigation: Task<Void, Never>?
     private var backHistory: [Int] = []
     private var forwardHistory: [Int] = []
     private var isNavigatingHistory = false
@@ -264,6 +267,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         buildMainMenu()
         buildMainWindowAndViews()
         configureCallbacks()
+
+        if VisualQAHarness.isProbe {
+            Task { await VisualQAHarness.probe(self) }
+            return
+        }
 
         // Handle pending URLs or CLI arguments
         if !pendingOpenURLs.isEmpty {
@@ -390,7 +398,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         tabBarView = TabBarView(frame: NSRect(x: 0, y: 0, width: 780, height: TabBarView.barHeight))
         tabBarView.isHidden = true
 
-        pdfView = PDFView(frame: NSRect(x: 0, y: 0, width: 780, height: 700))
+        pdfView = ReaderPDFView(frame: NSRect(x: 0, y: 0, width: 780, height: 700))
+        (pdfView as? ReaderPDFView)?.actions = self
         pdfView.autoScales = true
         pdfView.displayMode = .singlePageContinuous
         pdfView.displaysPageBreaks = true
@@ -589,7 +598,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         // Default to Home screen on cold launch unless a document is opened
         showHomeScreen(nil)
         WindowGeometry.sanitizeWindow(window, kind: .home)
-        window.makeKeyAndOrderFront(nil)
+        if !VisualQAHarness.isProbe { window.makeKeyAndOrderFront(nil) }
     }
 
     func configureCallbacks() {
@@ -623,6 +632,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         workspaceController.onToggleWorkspaceFavorite = { [weak self] path in
             self?.homeScreenController.toggleFavorite(forPath: path, isWorkspace: true)
         }
+        workspaceController.onRequestICloudDownload = { [weak self] _ in
+            self?.folderNavigation?.cancel()
+        }
         workspaceController.onSelectPDF = { [weak self] url in
             self?.openFile(at: url, fromWorkspaceSidebar: true)
         }
@@ -652,7 +664,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         ICloudDownloadManager.shared.onAutoOpenReady = { [weak self] verifiedURL in
             guard let self = self else { return }
-            self.openFile(at: verifiedURL, fromWorkspaceSidebar: true)
+            self.openFile(at: verifiedURL, fromWorkspaceSidebar: self.contentMode == .workspace)
         }
 
         ICloudDownloadManager.shared.onBackgroundDownloadReady = { [weak self] _ in
@@ -1023,6 +1035,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func openFile(at url: URL, fromWorkspaceSidebar: Bool = false, pageIndex: Int? = nil) {
+        cancelDocumentActions()
         let logicalURL = ICloudCoordinator.logicalURL(for: url)
         let resolvedURL: URL
         if FileManager.default.fileExists(atPath: url.path) {
@@ -1040,7 +1053,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
 
         let cloudStatus = ICloudCoordinator.status(for: resolvedURL)
-        if cloudStatus == .cloudOnly || cloudStatus == .downloadRequested || cloudStatus == .downloading {
+        if cloudStatus == .unavailable {
+            UtilityWindows.shared.showError(title: "PDF Unavailable", message: resolvedURL.lastPathComponent)
+            return
+        }
+        if !cloudStatus.isReadyToOpen {
             ICloudDownloadManager.shared.requestDownload(for: resolvedURL, autoOpenWhenReady: true)
             return
         }
@@ -1095,6 +1112,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
            pdfView.document === tabManager.activeTab?.document {
             if let active = tabManager.activeTab {
                 saveReadingPosition(for: active.path)
+                active.backHistory = []
+                active.forwardHistory = []
                 active.path = path
                 active.title = title
                 active.document = doc
@@ -1132,6 +1151,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func openFolder(at url: URL) {
+        cancelDocumentActions()
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
             openFile(at: url)
@@ -1270,6 +1290,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc public func showHomeScreen(_ sender: Any?) {
+        cancelDocumentActions()
         if contentMode == .workspace { saveWorkspaceSession(root: workspaceController.rootNode?.path) }
         if let active = tabManager.activeTab {
             saveCurrentTabViewportState(into: active)
@@ -1316,6 +1337,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func switchToTab(at index: Int) {
+        cancelDocumentActions()
         guard index >= 0, index < tabManager.tabCount else { return }
         if let current = tabManager.activeTab, contentMode != .home, pdfView.document === current.document {
             saveCurrentTabViewportState(into: current)
@@ -1370,6 +1392,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func removeTabs(_ closing: [TabSession], keeping kept: TabSession?) {
+        cancelDocumentActions()
         let ids = Set(closing.map(ObjectIdentifier.init))
         let active = tabManager.activeTab
         if let active, contentMode != .home, pdfView.document === active.document {
@@ -1430,6 +1453,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 session.pageIndex = idx
             }
         }
+        session.backHistory = backHistory
+        session.forwardHistory = forwardHistory
         session.scaleFactor = pdfView.scaleFactor
         saveReadingPosition(for: session.path)
     }
@@ -1438,8 +1463,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         guard let active = tabManager.activeTab else { return }
 
         pdfSearchController.cancelAndReset()
-        backHistory.removeAll()
-        forwardHistory.removeAll()
+        let restoring = isNavigatingHistory
+        isNavigatingHistory = true
+        defer { isNavigatingHistory = restoring }
+        backHistory = active.backHistory
+        forwardHistory = active.forwardHistory
 
         pdfView.document = active.document
         applyDefaultDisplayAndZoomSettings(to: pdfView)
@@ -1833,6 +1861,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             case "strikeout": strikeoutSelection(nil)
             case "add_note": addNoteToSelection(nil)
             case "bookmark_toggle": toggleBookmark(nil)
+            case "previous_pdf": previousPDF(nil)
+            case "next_pdf": nextPDF(nil)
+            case "copy_reference": copyReference(nil)
+            case "copy_region": copyRegion(nil)
+            case "copy_markdown": copyMarkdown(nil)
             case "ocr_page": ocrCurrentPage(nil)
             case "zoom_in": zoomIn(nil)
             case "zoom_out": zoomOut(nil)
@@ -1971,14 +2004,64 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
 
-    @objc public func exportNotesAndAnnotations(_ sender: Any?) {
-        guard let active = tabManager.activeTab, let doc = pdfView.document else { return }
-        let annots = AnnotationsManager.getDocumentAnnotations(in: doc)
-        let md = BookmarksManager.shared.exportNotesAndAnnotationsMarkdown(
-            pdfPath: active.path,
-            title: active.title,
-            annotations: annots
+    private func cancelDocumentActions() {
+        folderNavigation?.cancel()
+        regionPicker?.dismiss()
+        regionPicker = nil
+        ICloudDownloadManager.shared.cancelPendingOpen()
+    }
+
+    @objc func previousPDF(_ sender: Any?) { navigateFolder(by: -1) }
+    @objc func nextPDF(_ sender: Any?) { navigateFolder(by: 1) }
+
+    func navigateFolder(by offset: Int) {
+        guard let tab = tabManager.activeTab, pdfView.document === tab.document, contentMode != .home else {
+            NSSound.beep()
+            return
+        }
+        cancelDocumentActions()
+        let path = tab.path
+        let hidden = SettingsManager.shared.showHiddenFiles
+        folderNavigation = Task { [weak self, weak tab] in
+            let target = await WorkspaceNode.neighbor(of: path, offset: offset, showHidden: hidden)
+            guard !Task.isCancelled, let self, let tab, self.tabManager.activeTab === tab, tab.path == path else { return }
+            guard let target else { NSSound.beep(); return }
+            self.openFile(at: target, fromWorkspaceSidebar: self.contentMode == .workspace)
+        }
+    }
+
+    @objc func copyReference(_ sender: Any?) {
+        guard contentMode != .home, let active = tabManager.activeTab, let selection = pdfView.currentSelection,
+              let text = PDFCopy.reference(selection, in: active.document, path: active.path) else {
+            NSSound.beep()
+            return
+        }
+        FileActions.put(text)
+    }
+
+    @objc func copyRegion(_ sender: Any?) {
+        guard pdfView.document?.allowsCopying == true, contentMode != .home else { NSSound.beep(); return }
+        regionPicker?.dismiss()
+        regionPicker = RegionPicker(view: pdfView)
+    }
+
+    private func notesMarkdown(for active: TabSession, includePath: Bool) -> String {
+        BookmarksManager.shared.exportNotesAndAnnotationsMarkdown(
+            pdfPath: active.path, title: includePath ? active.title : URL(fileURLWithPath: active.path).lastPathComponent,
+            annotations: AnnotationsManager.getDocumentAnnotations(in: active.document, fullText: true),
+            includePath: includePath
         )
+    }
+
+    @objc func copyMarkdown(_ sender: Any?) {
+        guard contentMode != .home, let active = tabManager.activeTab, pdfView.document === active.document,
+              active.document.allowsCopying else { NSSound.beep(); return }
+        FileActions.put(notesMarkdown(for: active, includePath: false))
+    }
+
+    @objc public func exportNotesAndAnnotations(_ sender: Any?) {
+        guard let active = tabManager.activeTab, pdfView.document === active.document else { return }
+        let md = notesMarkdown(for: active, includePath: true)
 
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
@@ -2257,7 +2340,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     // MARK: - Native Menu Bar Construction
 
-    private func buildMainMenu() {
+    func buildMainMenu() {
         let mainMenu = NSMenu()
 
         // 1. Application Menu
@@ -2335,6 +2418,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
 
+        editMenu.addItem(withTitle: "Copy with Reference", action: #selector(copyReference(_:)), keyEquivalent: "").target = self
+        editMenu.addItem(withTitle: "Copy Region as Image", action: #selector(copyRegion(_:)), keyEquivalent: "").target = self
+        editMenu.addItem(withTitle: "Copy Notes & Annotations as Markdown", action: #selector(copyMarkdown(_:)), keyEquivalent: "").target = self
+        editMenu.addItem(.separator())
         let findItem = NSMenuItem(title: "Find in Document…", action: #selector(findInDocument(_:)), keyEquivalent: "f")
         findItem.target = self
         editMenu.addItem(findItem)
@@ -2381,8 +2468,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         bmItem.target = self
         toolsMenu.addItem(bmItem)
 
-        let ocrItem = NSMenuItem(title: "OCR Current Page (Apple Vision)", action: #selector(ocrCurrentPage(_:)), keyEquivalent: "O")
-        ocrItem.keyEquivalentModifierMask = [.command, .shift]
+        let ocrItem = NSMenuItem(title: "OCR Current Page (Apple Vision)", action: #selector(ocrCurrentPage(_:)), keyEquivalent: "o")
+        ocrItem.keyEquivalentModifierMask = [.command, .control]
         ocrItem.target = self
         toolsMenu.addItem(ocrItem)
 
@@ -2398,6 +2485,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         homeItem.target = self
         viewMenu.addItem(homeItem)
 
+        for (title, action, key) in [
+            ("Previous PDF in Folder", #selector(previousPDF(_:)), NSUpArrowFunctionKey),
+            ("Next PDF in Folder", #selector(nextPDF(_:)), NSDownArrowFunctionKey)
+        ] {
+            let item = viewMenu.addItem(withTitle: title, action: action, keyEquivalent: String(format: "%C", key))
+            item.target = self
+            item.keyEquivalentModifierMask = [.command, .option]
+        }
         let goPageItem = NSMenuItem(title: "Go to Page…", action: #selector(goToPagePrompt(_:)), keyEquivalent: "g")
         goPageItem.keyEquivalentModifierMask = [.command, .option]
         goPageItem.target = self
@@ -2419,7 +2514,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         zActual.target = self
         viewMenu.addItem(zActual)
 
-        let zFit = NSMenuItem(title: "Zoom to Fit", action: #selector(zoomToFit(_:)), keyEquivalent: "9")
+        let zFit = NSMenuItem(title: "Zoom to Fit", action: #selector(zoomToFit(_:)), keyEquivalent: "0")
+        zFit.keyEquivalentModifierMask = [.option, .command]
         zFit.target = self
         viewMenu.addItem(zFit)
 
@@ -2467,5 +2563,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         mainMenu.addItem(viewMenuItem)
 
         NSApp.mainMenu = mainMenu
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(copyReference(_:)):
+            return contentMode != .home && pdfView?.document?.allowsCopying == true && pdfView?.currentSelection != nil
+        case #selector(copyRegion(_:)), #selector(copyMarkdown(_:)):
+            return contentMode != .home && pdfView?.document?.allowsCopying == true
+        case #selector(nextPDF(_:)), #selector(previousPDF(_:)):
+            return contentMode != .home && pdfView?.document != nil
+        default: return true
+        }
     }
 }

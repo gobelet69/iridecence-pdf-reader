@@ -52,6 +52,7 @@ func runSerialization() {
 @MainActor
 func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
     -> (Weak<AppDelegate>, Weak<PDFPageThumbnailController>, Weak<WorkspaceOutlineController>) {
+    let start = ContinuousClock.now
     let application = NSApplication.shared
     application.setActivationPolicy(.prohibited)
     application.finishLaunching()
@@ -66,6 +67,8 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
     app.buildMainWindowAndViews()
     let window = app.window!
     window.setContentSize(NSSize(width: 1080, height: 600))
+    window.contentView?.layoutSubtreeIfNeeded()
+    measure("home_ready", start.duration(to: .now))
     let workspaces = ["cycles-b", "cycles-a"].map { fixtures.appendingPathComponent($0) }
     let controller = app.pdfPageThumbnailController!
     let nameParts = caseName.split(separator: "-")
@@ -103,6 +106,8 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
     }
     pump(window)
     measure("idle")
+    pump(window, 0.6)
+    measure("idle_end")
     var heldPDFs = 0
     var heldTabs = 0
     var heldRoots = 0
@@ -116,6 +121,7 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
             elapsed("reader_open") { app.openFile(at: url, fromWorkspaceSidebar: true) }
             if i == 1 { app.toggleRightSidebar(nil) }
             precondition(app.pdfView.document?.pageCount == pageCount)
+            measure("loaded")
             let pdf = Weak(app.pdfView.document)
             let tab = Weak(app.tabManager.activeTab)
             if iterations == 1 {
@@ -123,6 +129,11 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
                     for j in 0..<8 {
                         if let page = app.pdfView.document?.page(at: j * (pageCount / 8)) { app.pdfView.go(to: page) }
                         app.pdfView.layoutSubtreeIfNeeded()
+                    }
+                }
+                elapsed("scroll") {
+                    for step in 0..<12 {
+                        app.pdfView.documentView?.scroll(NSPoint(x: 0, y: CGFloat(step * 180)))
                     }
                 }
                 elapsed("zoom") {
@@ -236,3 +247,21 @@ if args[2] == "index" {
 } else {
     try runUIWithTeardown(fixtures, caseName: args[2], iterations: Int(args[3])!)
 }
+
+#if READER_COPY_QA
+if args[2] == "text-1000" {
+    let source = fixtures.appendingPathComponent("scan-100.pdf")
+    let document = PDFDocument(url: source)!
+    for i in 0..<20 {
+        autoreleasepool {
+            let page = document.page(at: i)!
+            page.rotation = (i % 4) * 90
+            let data = elapsed("region") {
+                PDFCopy.png(page: page, region: CGRect(x: 35, y: 40, width: 530, height: 700))
+            }
+            precondition((data?.count ?? 0) > 1024)
+        }
+    }
+    measure("region_closed")
+}
+#endif

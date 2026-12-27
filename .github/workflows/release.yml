@@ -1,17 +1,20 @@
 name: macOS Release
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
+    inputs:
+      interactive_report:
+        description: "Interactive QA JSON for this exact tag commit"
+        type: string
+        required: true
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Build & Publish Release
+    name: Validate and prepare release draft
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-26
 
     steps:
@@ -19,23 +22,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Select Xcode version
-        run: |
-          if [ -d "/Applications/Xcode_16.2.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.2.app
-          elif [ -d "/Applications/Xcode_16.1.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.1.app
-          elif [ -d "/Applications/Xcode_16.0.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.0.app
-          fi
-          xcodebuild -version
+          persist-credentials: false
 
       - name: Validate release version alignment
         run: |
           set -euo pipefail
           RELEASE_VERSION="2.5.0"
-          REF_NAME="${{ github.ref_name }}"
+          REF_NAME="$GITHUB_REF_NAME"
           if [[ "$REF_NAME" == v* ]]; then
             TAG_VERSION="${REF_NAME#v}"
             if [ "$RELEASE_VERSION" != "$TAG_VERSION" ]; then
@@ -45,8 +38,20 @@ jobs:
           fi
           echo "Release version validated: $RELEASE_VERSION"
 
-      - name: Run automated test suite
-        run: swift test --scratch-path /tmp/swift-build
+      - name: Validate the release build and interactive report
+        env:
+          READER_INTERACTIVE_REPORT: ${{ inputs.interactive_report }}
+          READER_REPORT_DIR: /tmp/reader-report
+        run: ./scripts/verify.sh --release
+
+      - name: Save synthetic QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-qa
+          path: /tmp/reader-report
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Configure Apple Developer ID (if configured)
         env:
@@ -88,7 +93,7 @@ jobs:
         env:
           CODE_SIGN_IDENTITY: ${{ env.SIGNING_IDENTITY }}
         run: |
-          ./scripts/build_dmg.sh
+          ./scripts/build_dmg.sh 2.5.0 --verified-bundle
 
       - name: Notarize and staple DMG (if credentials available)
         if: env.NOTARY_PROFILE != ''

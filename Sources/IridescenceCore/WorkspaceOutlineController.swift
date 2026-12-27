@@ -10,7 +10,7 @@ private final class WorkspaceHeaderButton: ReaderChromeButton {
 }
 
 @MainActor
-public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     public let outlineView: NSOutlineView
     public let scrollView: NSScrollView
     public let containerView: NSVisualEffectView
@@ -65,6 +65,10 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         outlineView.style = .sourceList
         outlineView.delegate = self
         outlineView.dataSource = self
+        outlineView.allowsMultipleSelection = true
+        outlineView.setAccessibilityLabel("Workspace files")
+        outlineView.setDraggingSourceOperationMask(.copy, forLocal: false)
+        outlineView.setDraggingSourceOperationMask([], forLocal: true)
         outlineView.target = self
         outlineView.action = #selector(workspaceClicked(_:))
         outlineView.doubleAction = #selector(workspaceDoubleClicked(_:))
@@ -277,9 +281,9 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
     public func reloadCurrentWorkspace() {
         guard let root = rootNode else { return }
         let expandedPaths = collectExpandedDirectoryPaths()
-        let selectedKey = (outlineView.item(atRow: outlineView.selectedRow) as? WorkspaceNode).map {
-            ICloudCoordinator.canonicalLogicalKey(for: URL(fileURLWithPath: $0.path))
-        }
+        let paths = Set(selectedNodes.map(\.logicalPath))
+        suppressSelectionCallback = true
+        defer { suppressSelectionCallback = false }
 
         root.loadChildrenSynchronously()
         applyActiveDownloadStates(in: root)
@@ -289,13 +293,12 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         scrollView.isHidden = isEmpty
         emptyStateView.isHidden = !isEmpty
 
-        suppressSelectionCallback = true
-        defer { suppressSelectionCallback = false }
-
         restoreExpandedDirectories(expandedPaths, in: root)
-        if let key = selectedKey {
-            selectNodeWithLogicalKey(key)
-        }
+        let rows = IndexSet((0..<outlineView.numberOfRows).filter { row in
+            guard let node = outlineView.item(atRow: row) as? WorkspaceNode else { return false }
+            return paths.contains(node.logicalPath)
+        })
+        outlineView.selectRowIndexes(rows, byExtendingSelection: false)
     }
 
     /// Synchronizes any active or completed `ICloudDownloadManager` sessions into a newly scanned `WorkspaceNode` tree.
@@ -407,19 +410,6 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
                 }
                 outlineView.expandItem(child)
                 restoreExpandedDirectories(expandedPaths, in: child)
-            }
-        }
-    }
-
-    private func selectNodeWithLogicalKey(_ targetKey: String) {
-        let rowCount = outlineView.numberOfRows
-        for r in 0..<rowCount {
-            if let node = outlineView.item(atRow: r) as? WorkspaceNode {
-                let key = ICloudCoordinator.canonicalLogicalKey(for: URL(fileURLWithPath: node.path))
-                if key == targetKey {
-                    outlineView.selectRowIndexes(IndexSet(integer: r), byExtendingSelection: false)
-                    return
-                }
             }
         }
     }
@@ -631,23 +621,48 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
 
     // MARK: - Click, Selection & iCloud Auto-Open Handling
 
+    private var selectedNodes: [WorkspaceNode] {
+        outlineView.selectedRowIndexes.compactMap { outlineView.item(atRow: $0) as? WorkspaceNode }
+    }
+
+    private var dragging = false
+
     @objc private func workspaceClicked(_ sender: Any?) {
+        guard !dragging, outlineView.numberOfSelectedRows == 1,
+              NSApp.currentEvent?.modifierFlags.intersection([.command, .shift, .control]).isEmpty != false,
+              NSApp.currentEvent?.type != .rightMouseDown else { return }
         let row = outlineView.clickedRow >= 0 ? outlineView.clickedRow : outlineView.selectedRow
-        activateRow(row, toggleFolders: true)
+        guard let node = outlineView.item(atRow: row) as? WorkspaceNode else { return }
+        activate(node, toggleFolders: true)
     }
 
     @objc private func workspaceDoubleClicked(_ sender: Any?) {
-        let row = outlineView.clickedRow >= 0 ? outlineView.clickedRow : outlineView.selectedRow
-        activateRow(row, toggleFolders: true)
+        workspaceClicked(sender)
     }
 
     public func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard !suppressSelectionCallback else { return }
-        activateRow(outlineView.selectedRow, toggleFolders: false)
+        // Mouse selection happens before AppKit knows whether this is a drag.
+        guard !suppressSelectionCallback, NSApp.currentEvent?.type == .keyDown,
+              NSApp.currentEvent?.modifierFlags.intersection([.command, .shift, .control]).isEmpty == true,
+              outlineView.numberOfSelectedRows == 1, let node = selectedNodes.first else { return }
+        activate(node, toggleFolders: false)
     }
 
-    private func activateRow(_ row: Int, toggleFolders: Bool) {
-        guard row >= 0, let node = outlineView.item(atRow: row) as? WorkspaceNode else { return }
+    // Batch callback is intentional. Per-item writers can silently omit failed rows.
+    public func outlineView(_ outlineView: NSOutlineView, writeItems items: [Any], to pasteboard: NSPasteboard) -> Bool {
+        guard let nodes = items as? [WorkspaceNode] else { return false }
+        dragging = true
+        let sent = FileActions.shared.transfer(nodes.map { ReaderFile($0.path, directory: $0.isDirectory) }, to: pasteboard)
+        if !sent { DispatchQueue.main.async { [weak self] in self?.dragging = false } }
+        return sent
+    }
+
+    public func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
+                            endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        dragging = false
+    }
+
+    private func activate(_ node: WorkspaceNode, toggleFolders: Bool) {
         if node.isDirectory {
             if toggleFolders {
                 if outlineView.isItemExpanded(node) {
@@ -667,7 +682,7 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
             if session.status.isReadyToOpen {
                 node.path = session.logicalURL.path
                 outlineView.reloadItem(node)
-                onSelectPDF?(session.logicalURL)
+                // The manager already dispatched onAutoOpenReady.
             } else {
                 outlineView.reloadItem(node)
                 onRequestICloudDownload?(url)
@@ -687,61 +702,52 @@ public final class WorkspaceOutlineController: NSObject, NSOutlineViewDataSource
         let row = outlineView.clickedRow >= 0 ? outlineView.clickedRow : outlineView.selectedRow
         guard row >= 0, let node = outlineView.item(atRow: row) as? WorkspaceNode else { return }
 
-        if node.isDirectory {
-            let openWorkspace = NSMenuItem(title: "Open Folder as Workspace", action: #selector(ctxOpenFolderAsWorkspace(_:)), keyEquivalent: "")
-            openWorkspace.target = self
-            openWorkspace.representedObject = node.path
-            menu.addItem(openWorkspace)
-            menu.addItem(.separator())
-        } else {
-            if node.iCloudStatus.isReadyToOpen {
-                let openItem = NSMenuItem(title: "Open PDF", action: #selector(ctxOpenPDF(_:)), keyEquivalent: "")
-                openItem.target = self
-                openItem.tag = row
-                menu.addItem(openItem)
-            } else {
-                let dlTitle = (node.iCloudStatus == .failed) ? "Retry iCloud Download" : "Download & Open from iCloud"
-                let dlItem = NSMenuItem(title: dlTitle, action: #selector(ctxDownloadICloud(_:)), keyEquivalent: "")
-                dlItem.target = self
-                dlItem.tag = row
-                menu.addItem(dlItem)
-            }
-            menu.addItem(.separator())
+        let nodes = outlineView.isRowSelected(row) ? selectedNodes : [node]
+        let files = nodes.map { ReaderFile($0.path, directory: $0.isDirectory) }
+        func add(_ title: String, _ action: Selector) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = nodes
         }
-
-        let revealItem = NSMenuItem(title: "Reveal in Finder", action: #selector(ctxRevealInFinder(_:)), keyEquivalent: "")
-        revealItem.target = self
-        revealItem.tag = row
-        menu.addItem(revealItem)
-
-        let copyItem = NSMenuItem(title: "Copy Path", action: #selector(ctxCopyPath(_:)), keyEquivalent: "")
-        copyItem.target = self
-        copyItem.tag = row
-        menu.addItem(copyItem)
+        if nodes.count == 1 {
+            add(node.isDirectory ? "Open Folder as Workspace" :
+                node.iCloudStatus.isReadyToOpen ? "Open PDF" : "Download & Open from iCloud", #selector(openItem(_:)))
+        }
+        if nodes.contains(where: { !$0.isDirectory && !$0.iCloudStatus.isReadyToOpen && !$0.iCloudStatus.isInFlight }) {
+            add("Download from iCloud", #selector(download(_:)))
+        }
+        if nodes.contains(where: { $0.iCloudStatus.isInFlight }) {
+            add("Stop Waiting for Download", #selector(stopWaiting(_:)))
+        }
+        add("Reveal in Finder", #selector(reveal(_:)))
+        menu.addItem(.separator())
+        FileActions.shared.append(to: menu, files: files)
     }
 
-    @objc private func ctxOpenPDF(_ sender: NSMenuItem) {
-        activateRow(sender.tag, toggleFolders: false)
+    @objc private func openItem(_ sender: NSMenuItem) {
+        guard let node = (sender.representedObject as? [WorkspaceNode])?.first else { return }
+        if node.isDirectory { onOpenFolderAsWorkspace?(URL(fileURLWithPath: node.path)) }
+        else { activate(node, toggleFolders: false) }
     }
 
-    @objc private func ctxOpenFolderAsWorkspace(_ sender: NSMenuItem) {
-        guard let path = sender.representedObject as? String else { return }
-        onOpenFolderAsWorkspace?(URL(fileURLWithPath: path, isDirectory: true))
+    @objc private func download(_ sender: NSMenuItem) {
+        guard let nodes = sender.representedObject as? [WorkspaceNode] else { return }
+        for node in nodes where !node.isDirectory && !node.iCloudStatus.isReadyToOpen {
+            ICloudDownloadManager.shared.requestDownload(for: URL(fileURLWithPath: node.path), autoOpenWhenReady: false)
+        }
     }
 
-    @objc private func ctxDownloadICloud(_ sender: NSMenuItem) {
-        activateRow(sender.tag, toggleFolders: false)
+    @objc private func stopWaiting(_ sender: NSMenuItem) {
+        guard let nodes = sender.representedObject as? [WorkspaceNode] else { return }
+        for node in nodes where node.iCloudStatus.isInFlight {
+            ICloudDownloadManager.shared.cancelDownloadMonitoring(for: URL(fileURLWithPath: node.path))
+        }
+        reloadCurrentWorkspace()
     }
 
-    @objc private func ctxRevealInFinder(_ sender: NSMenuItem) {
-        guard sender.tag >= 0, let node = outlineView.item(atRow: sender.tag) as? WorkspaceNode else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: node.path)])
-    }
-
-    @objc private func ctxCopyPath(_ sender: NSMenuItem) {
-        guard sender.tag >= 0, let node = outlineView.item(atRow: sender.tag) as? WorkspaceNode else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(node.logicalPath, forType: .string)
+    @objc private func reveal(_ sender: NSMenuItem) {
+        guard let nodes = sender.representedObject as? [WorkspaceNode] else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(nodes.map { URL(fileURLWithPath: $0.path) })
     }
 
     // MARK: - Hover Tracking

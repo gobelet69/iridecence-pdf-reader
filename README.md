@@ -8,15 +8,15 @@ A macOS PDF reader for working through a folder of documents. Open a workspace, 
 
 The DMG requires macOS 14 or later and an Apple Silicon Mac. Open it and drag the app into Applications. The release page also includes SHA-256 checksums. The current build is signed ad hoc and has no Apple notarization.
 
+## Daily shortcuts
+
+- In a workspace, click a PDF to open it. Use ⌘-click or Shift-click for a batch. Right-click a PDF or a tab to copy its file name, stem, path or actual file. Names keep duplicates in sidebar order, one per line.
+- Drag PDFs out to copy them. If a browser rejects file paste, try its drop zone or file picker. A file transfer uses the saved PDF on disk. Save edits first. File links, unavailable items and mixed folder batches cannot be attached. Choose **Download from iCloud**, wait for the badge to clear and retry. **Stop Waiting for Download** stops monitoring and automatic opening. macOS may finish downloading.
+- In **Edit**, use **Copy with Reference** for selected text with the filename, physical page numbers and differing PDF labels. **Copy Region as Image** starts a crosshair. Drag on one page, release for a PNG or press Escape to cancel. The rectangle stops at the starting page’s crop box. The image contains PDF content without annotation or selection overlays. **Copy Notes & Annotations as Markdown** copies bookmarks and supported annotations without the source path. File export remains in **File**.
+- Right-click a bookmark in the inspector and choose **Rename Bookmark…**. Use **View** or the command palette for **Previous PDF in Folder** (⌥⌘↑) and **Next PDF in Folder** (⌥⌘↓). Navigation stays in the same folder and stops at either end. ⇧⌘O opens a workspace. ⌃⌘O runs OCR. ⌘9 selects the last tab and ⌥⌘0 zooms to fit.
+
 ## Build from source
 
-With Xcode and Swift 6 installed:
-
-```sh
-swift build --scratch-path /tmp/iridescence-reader-build
-swift test --scratch-path /tmp/iridescence-reader-build
-```
-
-Open `Iridescence.xcodeproj` if you want to run the app from Xcode.
+On Apple Silicon with Xcode 26 or newer, Swift 6.2+ and Python 3, run `./build_app.sh` from a full checkout. It runs the [validation pipeline](docs/validation.md) and builds the local ad-hoc app. For development, open `Iridescence.xcodeproj` or run `swift test --scratch-path /tmp/iridescence-reader-build`.
 
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Performance tests](perf/phase2/README.md) · [MIT license](LICENSE)

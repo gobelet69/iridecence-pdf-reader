@@ -17,26 +17,23 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Select Xcode version
-        run: |
-          if [ -d "/Applications/Xcode_16.2.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.2.app
-          elif [ -d "/Applications/Xcode_16.1.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.1.app
-          elif [ -d "/Applications/Xcode_16.0.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.0.app
-          fi
-          xcodebuild -version
+      - name: Validate Reader including release build, integration and performance
+        env:
+          READER_REPORT_DIR: /tmp/reader-report
+        run: ./scripts/verify.sh
 
-      - name: Build Swift Package
-        run: swift build --scratch-path /tmp/swift-build
-
-      - name: Run automated test suite
-        run: swift test --scratch-path /tmp/swift-build
-
-      - name: Verify application bundle build
-        run: ./build_app.sh
+      - name: Save synthetic QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader-qa
+          path: /tmp/reader-report
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Verify bundle integrity and structure
         run: |

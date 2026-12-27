@@ -22,7 +22,14 @@ OUT_DIR="$ROOT_DIR/dist"
 
 echo "=== Packaging ${DMG_NAME} ==="
 
-UNIVERSAL="$UNIVERSAL" PROFILE=release ./build_app.sh
+if [[ "${2:-}" == "--verified-bundle" && "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    python3 -c 'import json, os, sys
+report = json.load(open("/tmp/reader-report/report.json"))
+sys.exit(0 if report["commit"] == os.environ["GITHUB_SHA"] and report["status"] == report["interactive"] == "PASS" else 1)'
+    codesign --verify --deep --strict "$APP_NAME"
+else
+    UNIVERSAL="$UNIVERSAL" PROFILE=release ./build_app.sh --release
+fi
 
 rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR" "$OUT_DIR"

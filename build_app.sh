@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+cd "$(dirname "$0")"
+if [[ "${1:-}" != "--bundle-only" ]]; then
+    exec ./scripts/verify.sh "$@"
+fi
 PROFILE="${PROFILE:-release}"
 BUILD_DIR="${BUILD_DIR:-/tmp/iridescence-pdf-reader-build}"
 
@@ -10,6 +14,7 @@ if [ "$PROFILE" = "release" ]; then
         -target Iridescence \
         -configuration Release \
         ARCHS=arm64 \
+        MODULE_CACHE_DIR="$BUILD_DIR/ModuleCache" \
         ONLY_ACTIVE_ARCH=YES \
         SYMROOT="$BUILD_DIR" \
         OBJROOT="$BUILD_DIR/Intermediates" \
@@ -21,6 +26,7 @@ else
         -target Iridescence \
         -configuration Debug \
         ARCHS=arm64 \
+        MODULE_CACHE_DIR="$BUILD_DIR/ModuleCache" \
         ONLY_ACTIVE_ARCH=YES \
         SYMROOT="$BUILD_DIR" \
         OBJROOT="$BUILD_DIR/Intermediates" \
@@ -133,6 +139,7 @@ if [ -n "$ICON_NAME" ]; then
 fi
 
 echo "Ad-hoc signing $APP_BUNDLE..."
-codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+codesign --force --deep --sign - "$APP_BUNDLE"
+codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "Done! Built 100% Native Swift '$APP_BUNDLE' (v2.5.0)."

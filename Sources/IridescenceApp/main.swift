@@ -6,10 +6,10 @@ import IridescenceCore
 @MainActor
 private func launchApplication() {
     let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
+    app.setActivationPolicy(VisualQAHarness.isProbe ? .prohibited : .regular)
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.activate(ignoringOtherApps: true)
+    if !VisualQAHarness.isProbe { app.activate(ignoringOtherApps: true) }
     app.run()
 }
 
