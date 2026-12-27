@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="${1:-2.6.2}"
+VERSION="${1:-2.7.0}"
 CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:--}"
 APP_NAME="Iridecence PDF Reader.app"
 VOL_NAME="Iridescence PDF Reader"
@@ -17,7 +17,7 @@ OUT_DIR="$ROOT_DIR/dist"
 
 echo "=== Packaging ${DMG_NAME} ==="
 
-APP_VERSION="$VERSION" PROFILE=release CODE_SIGN_IDENTITY="$CODE_SIGN_IDENTITY" ./build_app.sh
+APP_VERSION="$VERSION" PROFILE=release CODE_SIGN_IDENTITY="$CODE_SIGN_IDENTITY" APP_BUNDLE="$ROOT_DIR/$APP_NAME" ./build_app.sh --release
 
 mkdir -p "$OUT_DIR"
 

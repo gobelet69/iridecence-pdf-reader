@@ -554,3 +554,142 @@ public enum VisualQAHarness {
         runComplete22StateSwiftVisualQA(app: app)
     }
 }
+
+extension VisualQAHarness {
+    public static var isProbe: Bool {
+        Bundle.main.bundleIdentifier == "org.111iridescence.reader.regression"
+            && ProcessInfo.processInfo.environment["READER_QA_BOARD"]?.hasPrefix("reader-qa-") == true
+    }
+
+    /// The release executable in a re-identified test bundle. No activation,
+    /// saved session, global pasteboard or production document is needed.
+    static func probe(_ app: AppDelegate) async {
+        guard isProbe, let root = ProcessInfo.processInfo.environment["READER_QA_FIXTURES"],
+              let window = app.window, let view = app.pdfView else { exit(2) }
+        window.contentView?.layoutSubtreeIfNeeded()
+        print("ready", ProcessInfo.processInfo.systemUptime)
+        let settings = SettingsManager.shared
+        settings.rememberRecents = false
+        settings.deepWorkspaceSearch = false
+        settings.restoreWorkspaceDocument = false
+        settings.restoreWorkspaceTabs = false
+        settings.documentTabsEnabled = true
+        settings.openInNewTab = true
+        let folder = URL(fileURLWithPath: root).appendingPathComponent("tabs")
+        app.openFolder(at: folder)
+        let sidebar = app.workspaceController.outlineView
+        sidebar.selectRowIndexes([0, 1], byExtendingSelection: false)
+        let menu = NSMenu()
+        app.workspaceController.menuNeedsUpdate(menu)
+        guard menu.item(withTitle: "Copy Files") != nil, app.tabManager.tabCount == 0,
+              let first = sidebar.item(atRow: 0) as? WorkspaceNode,
+              let second = sidebar.item(atRow: 1) as? WorkspaceNode,
+              sidebar.accessibilityLabel() == "Workspace files" else { exit(3) }
+        let board = FileActions.clipboard
+        let list = app.workspaceController.workspaceList
+        let liveDrag = list.startDrag
+        list.startDrag = { _, items, _, _ in
+            board.clearContents()
+            _ = board.writeObjects(items.compactMap { $0.item as? NSURL })
+        }
+        let row = list.rect(ofRow: 0)
+        let point = list.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type,
+                location: NSPoint(x: point.x + (type == .leftMouseDown ? 0 : 20), y: point.y),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+            else { exit(4) }
+            switch type {
+            case .leftMouseDown: list.mouseDown(with: event)
+            case .leftMouseDragged: list.mouseDragged(with: event)
+            default: list.mouseUp(with: event)
+            }
+        }
+        list.startDrag = liveDrag
+        guard board.pasteboardItems?.count == 2, app.tabManager.tabCount == 0 else { exit(4) }
+        func invoke(_ item: NSMenuItem?) -> Bool {
+            guard let item, let action = item.action else { return false }
+            return NSApp.sendAction(action, to: item.target, from: item)
+        }
+        guard invoke(menu.item(withTitle: "Copy File Names")),
+              board.string(forType: .string) == [first.name, second.name].joined(separator: "\n") else { exit(14) }
+        app.openFile(at: URL(fileURLWithPath: first.path), fromWorkspaceSidebar: true)
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .option, .function, .numericPad],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "\u{f701}", charactersIgnoringModifiers: "\u{f701}", isARepeat: false, keyCode: 125),
+              NSApp.mainMenu?.performKeyEquivalent(with: event) == true else { exit(5) }
+        for _ in 0..<200 where app.tabManager.activeTab?.path != second.path {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        guard app.tabManager.activeTab?.path == second.path, app.tabManager.tabCount == 2,
+              app.tabBarView.contextMenu(forTab: 0)?.item(withTitle: "Copy File Name") != nil else { exit(6) }
+        for _ in 0..<12 {
+            app.copyRegion(nil)
+            guard let picker = view.subviews.compactMap({ $0 as? RegionPicker }).first else { exit(7) }
+            picker.cancelOperation(nil)
+            guard picker.superview == nil else { exit(8) }
+        }
+        guard invoke(app.tabBarView.contextMenu(forTab: 0)?.item(withTitle: "Copy File Name")),
+              board.string(forType: .string) == first.name, app.tabManager.activeTab?.path == second.path,
+              let doc = view.document, let page = doc.page(at: 0) else { exit(15) }
+        view.setCurrentSelection(doc.selectionForEntireDocument, animate: false)
+        app.copyReference(nil)
+        guard board.string(forType: .string)?.contains(second.name) == true else { exit(16) }
+        app.copyMarkdown(nil)
+        guard let markdown = board.string(forType: .string), markdown.contains(second.name),
+              !markdown.contains(root) else { exit(17) }
+
+        // Exercise the overlay and coordinate conversion with window-space events.
+        window.contentView?.layoutSubtreeIfNeeded()
+        view.scaleFactor = 1.25
+        view.go(to: page)
+        view.layoutDocumentView()
+        app.copyRegion(nil)
+        guard let picker = view.subviews.compactMap({ $0 as? RegionPicker }).first else { exit(18) }
+        let visible = view.convert(page.bounds(for: .cropBox), from: page).intersection(view.visibleRect)
+        guard visible.width > 40, visible.height > 40 else { exit(19) }
+        func mouse(_ type: NSEvent.EventType, _ offset: CGFloat) -> NSEvent {
+            let pt = CGPoint(x: visible.midX + offset, y: visible.midY + offset)
+            guard let event = NSEvent.mouseEvent(with: type, location: view.convert(pt, to: nil), modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+            else { exit(20) }
+            return event
+        }
+        picker.mouseDown(with: mouse(.leftMouseDown, -15))
+        picker.mouseDragged(with: mouse(.leftMouseDragged, 15))
+        picker.mouseUp(with: mouse(.leftMouseUp, 15))
+        for _ in 0..<200 where board.data(forType: .png) == nil {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        guard let bytes = board.data(forType: .png), let bitmap = NSBitmapImageRep(data: bytes),
+              (71...73).contains(bitmap.pixelsWide), (71...73).contains(bitmap.pixelsHigh) else { exit(21) }
+        let imageBoard = NSPasteboard(name: NSPasteboard.Name(board.name.rawValue + "-image"))
+        imageBoard.clearContents()
+        guard imageBoard.setData(bytes, forType: .png), invoke(menu.item(withTitle: "Copy Files")) else { exit(22) }
+        for _ in 0..<200 where board.pasteboardItems?.count != 2 {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        guard board.pasteboardItems?.count == 2 else { exit(23) }
+        let start = ProcessInfo.processInfo.systemUptime
+        for index in 0..<24 { app.switchToTab(at: index % 2) }
+        print("switch24", (ProcessInfo.processInfo.systemUptime - start) * 1000)
+        app.closeAllTabs()
+        guard view.document == nil, app.tabManager.tabCount == 0 else { exit(9) }
+        // Change workspace immediately after dispatching a real scoped query.
+        settings.deepWorkspaceSearch = true
+        let search = app.pdfSearchController
+        guard let search, invoke(search.searchField.searchMenuTemplate?.item(withTitle: "Workspace")) else { exit(24) }
+        for _ in 0..<4 {
+            app.openFolder(at: folder)
+            search.performSearch("ReaderFixture")
+            app.openFolder(at: URL(fileURLWithPath: root).appendingPathComponent("cycles-b"))
+            try? await Task.sleep(for: .milliseconds(50))
+            guard search.results.isEmpty, search.searchField.stringValue.isEmpty,
+                  app.workspaceController.rootNode?.name == "cycles-b" else { exit(25) }
+        }
+        app.showHomeScreen(nil)
+        print("probe_ok")
+        exit(0)
+    }
+}

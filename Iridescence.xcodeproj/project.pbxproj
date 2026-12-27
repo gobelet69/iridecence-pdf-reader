@@ -35,6 +35,8 @@
 		A10000260000000000000001 /* PDFPageThumbnailController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000260000000000000001 /* PDFPageThumbnailController.swift */; };
 		A10000270000000000000001 /* SoftwareUpdateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000270000000000000001 /* SoftwareUpdateManager.swift */; };
 		B10000010000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = B20000010000000000000001 /* Sparkle */; };
+		A10000280000000000000001 /* PDFCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000280000000000000001 /* PDFCopy.swift */; };
+		A10000290000000000000001 /* FileActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000290000000000000001 /* FileActions.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -65,6 +67,8 @@
 		A20000250000000000000001 /* IridescenceDesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IridescenceDesignSystem.swift; sourceTree = "<group>"; };
 		A20000260000000000000001 /* PDFPageThumbnailController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFPageThumbnailController.swift; sourceTree = "<group>"; };
 		A20000270000000000000001 /* SoftwareUpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoftwareUpdateManager.swift; sourceTree = "<group>"; };
+		A20000280000000000000001 /* PDFCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFCopy.swift; sourceTree = "<group>"; };
+		A20000290000000000000001 /* FileActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileActions.swift; sourceTree = "<group>"; };
 		A30000010000000000000001 /* Iridescence */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = Iridescence; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -126,6 +130,8 @@
 				A20000250000000000000001 /* IridescenceDesignSystem.swift */,
 				A20000260000000000000001 /* PDFPageThumbnailController.swift */,
 				A20000270000000000000001 /* SoftwareUpdateManager.swift */,
+				A20000280000000000000001 /* PDFCopy.swift */,
+				A20000290000000000000001 /* FileActions.swift */,
 			);
 			path = IridescenceCore;
 			sourceTree = "<group>";
@@ -230,6 +236,8 @@
 				A10000250000000000000001 /* IridescenceDesignSystem.swift in Sources */,
 				A10000260000000000000001 /* PDFPageThumbnailController.swift in Sources */,
 				A10000270000000000000001 /* SoftwareUpdateManager.swift in Sources */,
+				A10000280000000000000001 /* PDFCopy.swift in Sources */,
+				A10000290000000000000001 /* FileActions.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

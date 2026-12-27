@@ -286,39 +286,61 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
 
         let jumpItem = NSMenuItem(title: "Jump to Page", action: #selector(contextJump(_:)), keyEquivalent: "")
         jumpItem.target = self
-        jumpItem.tag = row
+        jumpItem.representedObject = items[row]
         menu.addItem(jumpItem)
 
         switch items[row].payload {
-        case .bookmark:
+        case .bookmark(let bookmark):
+            let rename = menu.addItem(withTitle: "Rename Bookmark…", action: #selector(renameBookmark(_:)), keyEquivalent: "")
+            rename.target = self
+            rename.representedObject = bookmark
             menu.addItem(.separator())
             let removeItem = NSMenuItem(title: "Remove Bookmark", action: #selector(contextDelete(_:)), keyEquivalent: "")
             removeItem.target = self
-            removeItem.tag = row
+            removeItem.representedObject = items[row]
             menu.addItem(removeItem)
 
         case .annotation(let ann):
             if !ann.textPreview.isEmpty {
                 let copyItem = NSMenuItem(title: "Copy Annotation Text", action: #selector(contextCopy(_:)), keyEquivalent: "")
                 copyItem.target = self
-                copyItem.tag = row
+                copyItem.representedObject = items[row]
                 menu.addItem(copyItem)
             }
             menu.addItem(.separator())
             let deleteItem = NSMenuItem(title: "Remove Annotation", action: #selector(contextDelete(_:)), keyEquivalent: "")
             deleteItem.target = self
-            deleteItem.tag = row
+            deleteItem.representedObject = items[row]
             menu.addItem(deleteItem)
         }
     }
 
+    @objc private func renameBookmark(_ sender: NSMenuItem) {
+        guard let bookmark = sender.representedObject as? BookmarkEntry else { return }
+        let alert = NSAlert()
+        alert.messageText = "Rename Bookmark"
+        alert.informativeText = "Enter a single line of up to 256 characters."
+        let field = NSTextField(string: bookmark.label)
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        field.setAccessibilityLabel("Bookmark name")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard BookmarksManager.shared.rename(bookmark, to: field.stringValue) else {
+            UtilityWindows.shared.showError(title: "Cannot Rename Bookmark", message: "Check the name and that this bookmark still exists.")
+            return
+        }
+        reload()
+    }
+
     @objc private func contextJump(_ sender: NSMenuItem) {
-        jumpToRow(sender.tag)
+        if let row = items.firstIndex(where: { $0 === sender.representedObject as? InspectorItemNode }) { jumpToRow(row) }
     }
 
     @objc private func contextCopy(_ sender: NSMenuItem) {
-        let row = sender.tag
-        guard row >= 0, row < items.count else { return }
+        guard let row = items.firstIndex(where: { $0 === sender.representedObject as? InspectorItemNode }) else { return }
         if case .annotation(let ann) = items[row].payload, !ann.textPreview.isEmpty {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(ann.textPreview, forType: .string)
@@ -326,8 +348,7 @@ public final class BookmarksInspectorController: NSObject, NSOutlineViewDataSour
     }
 
     @objc private func contextDelete(_ sender: NSMenuItem) {
-        let row = sender.tag
-        guard row >= 0, row < items.count else { return }
+        guard let row = items.firstIndex(where: { $0 === sender.representedObject as? InspectorItemNode }) else { return }
 
         switch items[row].payload {
         case .bookmark(let bm):

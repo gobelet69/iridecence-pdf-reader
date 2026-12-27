@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.0] - 2026-12-27
+
+- Select multiple PDFs in a workspace with Command-click or Shift-click. Drag files to another app or copy their names, paths or files from the sidebar. File actions are also available on tabs.
+- Copy selected text with page references, copy a PDF region as an image, or copy notes and annotations as Markdown.
+- Rename bookmarks and move between PDFs in sidebar order with Option-Command-Up or Option-Command-Down.
+- Release temporary indexing data when switching folders and skip iCloud PDFs until they are available locally.
+
 ## [2.6.2] - 2026-12-16
 
 - Fixed the **Receive pre-release updates** toggle in Settings → Updates being immediately reset by synchronous state sync when toggled.

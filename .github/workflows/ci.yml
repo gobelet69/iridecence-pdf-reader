@@ -22,19 +22,28 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Select Xcode version
         run: |
           xcodebuild -version
           swift --version
 
-      - name: Build Swift Package
-        run: swift build --scratch-path /tmp/swift-build
-
-      - name: Run automated test suite
-        run: swift test --scratch-path /tmp/swift-build
-
-      - name: Verify application bundle build
+      - name: Build and verify Reader
+        env:
+          READER_REPORT_DIR: /tmp/reader-report
         run: PROFILE=release ./build_app.sh
+
+      - name: Save synthetic QA evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reader-qa
+          path: /tmp/reader-report
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Verify bundle integrity, signing, and update config
         run: |

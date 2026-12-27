@@ -95,6 +95,17 @@ public final class BookmarksManager: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    public func rename(_ bookmark: BookmarkEntry, to proposed: String) -> Bool {
+        let label = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty, label.count <= 256, !label.contains(where: { $0.isNewline || $0 == "\t" }) else { return false }
+        var entries = loadAllBookmarks()
+        guard let index = entries.firstIndex(of: bookmark) else { return false }
+        entries[index].label = label
+        saveAllBookmarks(entries)
+        return true
+    }
+
     public func removeBookmark(pdfPath: String, pageIndex: Int) {
         let normTarget = UIConstants.canonicalPath(pdfPath)
         var all = loadAllBookmarks()
@@ -134,11 +145,12 @@ public final class BookmarksManager: @unchecked Sendable {
     public func exportNotesAndAnnotationsMarkdown(
         pdfPath: String,
         title: String,
-        annotations: [AnnotationSummary]
+        annotations: [AnnotationSummary],
+        includePath: Bool = true
     ) -> String {
         let bookmarks = getBookmarks(forDocument: pdfPath)
         var md = "# Notes & Annotations: \(title)\n\n"
-        md += "- **Source File**: `\(pdfPath)`\n"
+        md += "- **Source File**: `\(includePath ? pdfPath : URL(fileURLWithPath: pdfPath).lastPathComponent)`\n"
         md += "- **Bookmarks**: \(bookmarks.count)\n"
         md += "- **Annotations**: \(annotations.count)\n\n"
 
