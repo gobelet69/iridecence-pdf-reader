@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import Foundation
 @preconcurrency import Dispatch
 
@@ -9,39 +10,134 @@ private final class WorkspaceHeaderButton: ReaderChromeButton {
     }
 }
 
-/// Keep AppKit's normal click, drag, keyboard and disclosure tracking. A
-/// modified file click changes only the selection, even when it leaves one row.
-private final class WorkspaceOutlineView: NSOutlineView {
+/// Plain clicks open on mouse-up. A drag keeps the original group intact
+/// and hands one native file URL per PDF to the window server.
+final class WorkspaceOutlineView: NSOutlineView {
     private var rangeAnchor: String?
+    private var press: (node: WorkspaceNode, event: NSEvent)?
+    private var choosing = false
+    var choosingFiles: Bool { numberOfSelectedRows > 1 || (choosing && numberOfSelectedRows == 1) }
+    var selectionModeChanged: (() -> Void)?
+    var openPDF: ((WorkspaceNode) -> Void)?
+    var makeMenu: (([WorkspaceNode]) -> NSMenu)?
+    var startDrag: (NSView, [NSDraggingItem], NSEvent, NSDraggingSource) -> Void = { view, items, event, source in
+        let session = view.beginDraggingSession(with: items, event: event, source: source)
+        session.draggingFormation = .stack
+        session.animatesToStartingPositionsOnCancelOrFail = true
+    }
+    private let fileSource = FileSource()
+
+    private final class FileSource: NSObject, NSDraggingSource {
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            context == .outsideApplication ? .copy : []
+        }
+    }
+
+    private func hitRow(_ event: NSEvent) -> Int {
+        row(at: convert(event.locationInWindow, from: nil))
+    }
 
     override func mouseDown(with event: NSEvent) {
-        let index = row(at: convert(event.locationInWindow, from: nil))
-        let flags = event.modifierFlags
-        guard index >= 0, let node = item(atRow: index) as? WorkspaceNode,
-              !node.isDirectory, !flags.contains(.control) else {
-            super.mouseDown(with: event)
+        press = nil
+        if event.modifierFlags.contains(.control) {
+            rightMouseDown(with: event)
             return
         }
-        guard !flags.intersection([.command, .shift]).isEmpty else {
-            rangeAnchor = node.logicalPath
+        let index = hitRow(event)
+        guard index >= 0, let node = item(atRow: index) as? WorkspaceNode, !node.isDirectory else {
+            choosing = !event.modifierFlags.intersection([.command, .shift]).isEmpty
             super.mouseDown(with: event)
             return
         }
         window?.makeFirstResponder(self)
+        press = (node, event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let press else { return }
+        self.press = nil
+        let index = hitRow(event)
+        guard index >= 0, item(atRow: index) as? WorkspaceNode === press.node else { return }
+        let flags = press.event.modifierFlags
+        let previous = selectedRowIndexes
+        let extending = choosingFiles
+        choosing = !flags.intersection([.command, .shift]).isEmpty
         if flags.contains(.shift) {
-            // The folder watcher may have rebuilt every node since the last click.
             let anchor = selectedRowIndexes.first { (item(atRow: $0) as? WorkspaceNode)?.logicalPath == rangeAnchor }
             let start = anchor ?? (selectedRow >= 0 ? selectedRow : index)
             rangeAnchor = (item(atRow: start) as? WorkspaceNode)?.logicalPath
             selectRowIndexes(IndexSet(integersIn: min(start, index)...max(start, index)),
-                             byExtendingSelection: flags.contains(.command))
-        } else if isRowSelected(index) {
+                             byExtendingSelection: extending && flags.contains(.command))
+        } else if choosing && extending && isRowSelected(index) {
             deselectRow(index)
-            if rangeAnchor == node.logicalPath { rangeAnchor = nil }
+            if rangeAnchor == press.node.logicalPath { rangeAnchor = nil }
         } else {
-            rangeAnchor = node.logicalPath
-            selectRowIndexes(IndexSet(integer: index), byExtendingSelection: true)
+            rangeAnchor = press.node.logicalPath
+            selectRowIndexes(IndexSet(integer: index), byExtendingSelection: choosing && extending)
         }
+        // A Command-click on the open PDF changes mode without changing rows.
+        if previous == selectedRowIndexes { selectionModeChanged?() }
+        if !choosing { openPDF?(press.node) }
+        if numberOfSelectedRows == 0 { choosing = false }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let press else { return }
+        let start = press.event.locationInWindow
+        let point = event.locationInWindow
+        guard hypot(point.x - start.x, point.y - start.y) >= 4 else { return }
+        self.press = nil
+        let row = row(forItem: press.node)
+        guard row >= 0 else { return }
+        let nodes = targets(for: row)
+        let files = nodes.map { ReaderFile($0.path, directory: $0.isDirectory) }
+        guard FileActions.shared.validateTransfer(files) else { return }
+        let origin = convert(start, from: nil)
+        let frame = NSRect(x: origin.x - 16, y: origin.y - 16, width: 32, height: 32)
+        let icon = NSWorkspace.shared.icon(for: .pdf)
+        let items = files.map { file in
+            let item = NSDraggingItem(pasteboardWriter: file.url as NSURL)
+            item.setDraggingFrame(frame, contents: icon)
+            return item
+        }
+        startDrag(self, items, press.event, fileSource)
+    }
+
+    private func targets(for row: Int) -> [WorkspaceNode] {
+        guard row >= 0, let node = item(atRow: row) as? WorkspaceNode else { return [] }
+        if choosingFiles && isRowSelected(row) {
+            return selectedRowIndexes.compactMap { item(atRow: $0) as? WorkspaceNode }
+        }
+        return [node]
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let nodes = targets(for: event.type == .keyDown ? selectedRow : hitRow(event))
+        return nodes.isEmpty ? nil : makeMenu?(nodes)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        press = nil
+        // Avoid NSTableView's additional contextual highlight around each row.
+        menu(for: event)?.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 && choosingFiles {
+            choosing = false
+            deselectAll(nil)
+            return
+        }
+        if [125, 126].contains(event.keyCode) {
+            choosing = event.modifierFlags.contains(.shift)
+        }
+        super.keyDown(with: event)
+    }
+
+    func resetChoice() {
+        choosing = false
+        rangeAnchor = nil
+        press = nil
     }
 }
 
@@ -65,7 +161,8 @@ private final class WorkspaceFileCell: NSView {
 
 @MainActor
 public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
-    public let outlineView: NSOutlineView
+    let workspaceList: WorkspaceOutlineView
+    public var outlineView: NSOutlineView { workspaceList }
     public let scrollView: NSScrollView
     public let containerView: NSVisualEffectView
     public let headerLabel: NSTextField
@@ -88,7 +185,7 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
     private var debounceReloadWorkItem: DispatchWorkItem?
 
     public override init() {
-        self.outlineView = WorkspaceOutlineView(frame: NSRect(x: 0, y: 0, width: 230, height: 680))
+        self.workspaceList = WorkspaceOutlineView(frame: NSRect(x: 0, y: 0, width: 230, height: 680))
         self.scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 230, height: 680))
         self.containerView = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 230, height: 740))
         self.headerLabel = NSTextField(labelWithString: "WORKSPACE")
@@ -123,8 +220,13 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         outlineView.allowsMultipleSelection = true
         outlineView.allowsEmptySelection = true
         outlineView.setAccessibilityLabel("Workspace files")
-        outlineView.setDraggingSourceOperationMask(.copy, forLocal: false)
-        outlineView.setDraggingSourceOperationMask([], forLocal: true)
+        workspaceList.selectionModeChanged = { [weak self] in self?.refreshSelection() }
+        workspaceList.openPDF = { [weak self] node in self?.activate(node, toggleFolders: false) }
+        workspaceList.makeMenu = { [weak self] nodes in
+            let menu = NSMenu(title: "WorkspaceContext")
+            self?.populate(menu, nodes: nodes)
+            return menu
+        }
         outlineView.target = self
         outlineView.action = #selector(workspaceClicked(_:))
         outlineView.doubleAction = #selector(workspaceDoubleClicked(_:))
@@ -328,6 +430,7 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         )
         root.loadChildrenSynchronously()
         applyActiveDownloadStates(in: root)
+        workspaceList.resetChoice()
         outlineView.deselectAll(nil)
         self.rootNode = root
         outlineView.reloadData()
@@ -494,7 +597,7 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
     /// Expands parent folders and highlights the row corresponding to `filePath` in the workspace tree.
     public func revealFile(atPath filePath: String) {
         // An automatic reveal must not consume a batch or reset the Shift anchor.
-        guard outlineView.numberOfSelectedRows <= 1, let root = rootNode else { return }
+        guard !workspaceList.choosingFiles, let root = rootNode else { return }
         let targetCanon = ICloudCoordinator.canonicalLogicalKey(for: URL(fileURLWithPath: filePath))
         guard !targetCanon.isEmpty else { return }
 
@@ -575,6 +678,7 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
     public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         let rowView = GlassTableRowView()
         rowView.usesWorkspaceSelection = true
+        rowView.showsFileChoice = workspaceList.choosingFiles
         rowView.marksActiveDocument = isActiveDocument(item)
         let idx = outlineView.row(forItem: item)
         if idx >= 0 && idx == hoverCoordinator.currentRow {
@@ -681,7 +785,7 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         ])
 
         let row = outlineView.row(forItem: item)
-        cell.configureSelection(row >= 0 && outlineView.isRowSelected(row))
+        cell.configureSelection(workspaceList.choosingFiles && row >= 0 && outlineView.isRowSelected(row))
         return cell
     }
 
@@ -691,10 +795,8 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         outlineView.selectedRowIndexes.compactMap { outlineView.item(atRow: $0) as? WorkspaceNode }
     }
 
-    private var dragging = false
-
     @objc private func workspaceClicked(_ sender: Any?) {
-        guard !dragging, outlineView.numberOfSelectedRows == 1,
+        guard outlineView.numberOfSelectedRows == 1,
               NSApp.currentEvent?.modifierFlags.intersection([.command, .shift, .control]).isEmpty != false,
               NSApp.currentEvent?.type != .rightMouseDown else { return }
         let row = outlineView.clickedRow >= 0 ? outlineView.clickedRow : outlineView.selectedRow
@@ -706,34 +808,26 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
         workspaceClicked(sender)
     }
 
-    public func outlineViewSelectionDidChange(_ notification: Notification) {
+    private func refreshSelection() {
+        let picking = workspaceList.choosingFiles
         let count = outlineView.numberOfSelectedRows
         selectionCount.stringValue = count > 1 ? "\(count) selected" : ""
         workspaceHeader.setAccessibilityValue(count > 1 ? "\(headerLabel.stringValue), \(count) selected" : headerLabel.stringValue)
         outlineView.enumerateAvailableRowViews { row, index in
             guard index >= 0 else { return }
-            (row.view(atColumn: 0) as? WorkspaceFileCell)?.showSelection(outlineView.isRowSelected(index))
+            (row as? GlassTableRowView)?.showsFileChoice = picking
+            (row.view(atColumn: 0) as? WorkspaceFileCell)?.showSelection(picking && outlineView.isRowSelected(index))
             row.needsDisplay = true
         }
+    }
+
+    public func outlineViewSelectionDidChange(_ notification: Notification) {
+        refreshSelection()
         // Mouse selection happens before AppKit knows whether this is a drag.
         guard !suppressSelectionCallback, NSApp.currentEvent?.type == .keyDown,
               NSApp.currentEvent?.modifierFlags.intersection([.command, .shift, .control]).isEmpty == true,
               outlineView.numberOfSelectedRows == 1, let node = selectedNodes.first else { return }
         activate(node, toggleFolders: false)
-    }
-
-    // Batch callback is intentional. Per-item writers can silently omit failed rows.
-    public func outlineView(_ outlineView: NSOutlineView, writeItems items: [Any], to pasteboard: NSPasteboard) -> Bool {
-        guard let nodes = items as? [WorkspaceNode] else { return false }
-        dragging = true
-        let sent = FileActions.shared.transfer(nodes.map { ReaderFile($0.path, directory: $0.isDirectory) }, to: pasteboard)
-        if !sent { DispatchQueue.main.async { [weak self] in self?.dragging = false } }
-        return sent
-    }
-
-    public func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
-                            endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        dragging = false
     }
 
     private func activate(_ node: WorkspaceNode, toggleFolders: Bool) {
@@ -772,11 +866,12 @@ public final class WorkspaceOutlineController: NSObject, @MainActor NSOutlineVie
     // MARK: - Context Menu
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let row = outlineView.clickedRow >= 0 ? outlineView.clickedRow : outlineView.selectedRow
-        guard row >= 0, let node = outlineView.item(atRow: row) as? WorkspaceNode else { return }
+        populate(menu, nodes: selectedNodes)
+    }
 
-        let nodes = outlineView.isRowSelected(row) ? selectedNodes : [node]
+    private func populate(_ menu: NSMenu, nodes: [WorkspaceNode]) {
+        menu.removeAllItems()
+        guard let node = nodes.first else { return }
         let files = nodes.map { ReaderFile($0.path, directory: $0.isDirectory) }
         func add(_ title: String, _ action: Selector) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")

@@ -110,9 +110,8 @@ final class FileActions: NSObject {
         report("\(rejected) of \(total) items unavailable. Nothing transferred. Save changes and select unchanged regular PDFs only. Download iCloud files first, then retry.")
     }
 
-    /// The drag pasteboard must be populated synchronously, as one batch.
-    @discardableResult
-    func transfer(_ files: [ReaderFile], to board: NSPasteboard, notify: Bool = true, validated: Bool = false) -> Bool {
+    /// Validate the complete batch before starting a drag or replacing the clipboard.
+    func validateTransfer(_ files: [ReaderFile], notify: Bool = true, validated: Bool = false) -> Bool {
         guard !files.isEmpty else { return false }
         let provider = ICloudDownloadManager.shared.backend
         let rejected = files.filter { !$0.available(using: provider, inspectPDF: !validated) }
@@ -120,6 +119,12 @@ final class FileActions: NSObject {
             if notify { unavailable(rejected.count, total: files.count) }
             return false
         }
+        return true
+    }
+
+    @discardableResult
+    func transfer(_ files: [ReaderFile], to board: NSPasteboard, notify: Bool = true, validated: Bool = false) -> Bool {
+        guard validateTransfer(files, notify: notify, validated: validated) else { return false }
         board.clearContents()
         let success = board.writeObjects(files.map { $0.url as NSURL })
         if !success && notify { report("Could not transfer the selected PDFs.") }

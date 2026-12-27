@@ -96,14 +96,11 @@ final class DailyActionsTests: XCTestCase {
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
             }
-            if modifiers.isEmpty {
-                // AppKit tracks plain clicks against the live mouse. In an offscreen
-                // window dispatch the same single-row selection and target/action.
-                view.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-                XCTAssertTrue(view.sendAction(view.action, to: view.target))
-            } else {
-                view.mouseDown(with: try event(.leftMouseDown))
-            }
+            // WindowServer does not route mouse events to hidden windows.
+            let target = try XCTUnwrap(window.contentView?.hitTest(point))
+            XCTAssertTrue(target === view)
+            target.mouseDown(with: try event(.leftMouseDown))
+            target.mouseUp(with: try event(.leftMouseUp))
         }
         func icon(_ row: Int) throws -> NSImage {
             let cell = try XCTUnwrap(view.view(atColumn: 0, row: row, makeIfNecessary: true))
@@ -113,9 +110,29 @@ final class DailyActionsTests: XCTestCase {
         let unselected = try icon(0)
         try click(0)
         XCTAssertEqual(opens, ["1 Énoncé.pdf"])
-        let checked = try icon(0)
-        XCTAssertFalse(checked === unselected)
+        XCTAssertTrue(try icon(0) === unselected)
+        XCTAssertFalse(sidebar.workspaceList.choosingFiles)
+        func render(_ theme: String, state: String) throws -> NSBitmapImageRep {
+            window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
+            VisualQAHarness.pumpRunLoop(0.08)
+            let panel = sidebar.containerView
+            let pixels = try XCTUnwrap(panel.bitmapImageRepForCachingDisplay(in: panel.bounds))
+            panel.cacheDisplay(in: panel.bounds, to: pixels)
+            if let directory = ProcessInfo.processInfo.environment["READER_SELECTION_QA"] {
+                try XCTUnwrap(pixels.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(state)-\(theme).png"))
+            }
+            return pixels
+        }
+        for theme in ["light", "dark"] {
+            _ = try render(theme, state: "reading")
+            XCTAssertTrue(try icon(0) === unselected)
+        }
         try click(2, .command)
+        XCTAssertEqual(view.selectedRowIndexes, [2])
+        let checked = try icon(2)
+        XCTAssertFalse(checked === unselected)
+        try click(0, .command)
         XCTAssertEqual(view.selectedRowIndexes, [0, 2])
         sidebar.revealFile(atPath: root.appendingPathComponent("1 Énoncé.pdf").path)
         XCTAssertEqual(view.selectedRowIndexes, [0, 2])
@@ -133,11 +150,8 @@ final class DailyActionsTests: XCTestCase {
         XCTAssertEqual(opens.count, before)
         XCTAssertEqual(header.accessibilityValue() as? String, "Exemples, 3 selected")
         for theme in ["light", "dark"] {
-            window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
-            VisualQAHarness.pumpRunLoop(0.08)
             let panel = sidebar.containerView
-            let pixels = try XCTUnwrap(panel.bitmapImageRepForCachingDisplay(in: panel.bounds))
-            panel.cacheDisplay(in: panel.bounds, to: pixels)
+            let pixels = try render(theme, state: "selection")
             // Sample the empty area to the right of each filename, away from borders.
             func fill(_ row: Int) throws -> NSColor {
                 let frame = view.rect(ofRow: row)
@@ -156,10 +170,6 @@ final class DailyActionsTests: XCTestCase {
                                          abs(plain.greenComponent - marked.greenComponent),
                                          abs(plain.blueComponent - marked.blueComponent)), 0.04)
             }
-            if let directory = ProcessInfo.processInfo.environment["READER_SELECTION_QA"] {
-                try XCTUnwrap(pixels.representation(using: .png, properties: [:]))
-                    .write(to: URL(fileURLWithPath: directory).appendingPathComponent("selection-\(theme).png"))
-            }
         }
         try click(2, .shift)
         XCTAssertEqual(view.selectedRowIndexes, [0, 1, 2])
@@ -167,6 +177,13 @@ final class DailyActionsTests: XCTestCase {
         XCTAssertEqual(header.accessibilityValue() as? String, "Exemples")
         XCTAssertEqual(view.selectedRowIndexes, [1])
         XCTAssertEqual(opens.last, "2 Correctif.pdf")
+        XCTAssertFalse(try icon(1) === checked)
+        try click(1, .command)
+        XCTAssertTrue(try icon(1) === checked)
+        try click(1, .command)
+        XCTAssertTrue(view.selectedRowIndexes.isEmpty)
+        sidebar.revealFile(atPath: root.appendingPathComponent("3 Annexes.pdf").path)
+        XCTAssertFalse(try icon(2) === checked)
     }
 
     func testSidebarMultipleSelectionAndDragBoard() throws {
@@ -187,8 +204,46 @@ final class DailyActionsTests: XCTestCase {
         XCTAssertNil(menu.item(withTitle: "Open PDF"))
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        XCTAssertTrue(sidebar.outlineView(view, writeItems: view.selectedRowIndexes.compactMap { view.item(atRow: $0) }, to: board))
-        XCTAssertEqual(board.pasteboardItems?.count, 2)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 250, height: 240),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = sidebar.containerView
+        defer { window.close() }
+        sidebar.containerView.layoutSubtreeIfNeeded()
+        func event(_ type: NSEvent.EventType, _ row: Int, dx: CGFloat = 0) throws -> NSEvent {
+            let frame = view.rect(ofRow: row)
+            let point = view.convert(NSPoint(x: frame.midX + dx, y: frame.midY), to: nil)
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        let batch = try XCTUnwrap(view.menu(for: event(.rightMouseDown, 2)))
+        XCTAssertNotNil(batch.item(withTitle: "Copy Files"))
+        let single = try XCTUnwrap(view.menu(for: event(.rightMouseDown, 1)))
+        XCTAssertNotNil(single.item(withTitle: "Copy File"))
+        XCTAssertNil(single.item(withTitle: "Copy Files"))
+        XCTAssertEqual(view.selectedRowIndexes, [0, 2])
+        var drags = 0
+        sidebar.workspaceList.startDrag = { _, items, _, _ in
+            drags += 1
+            XCTAssertTrue(items.allSatisfy { !$0.draggingFrame.isEmpty })
+            board.clearContents()
+            XCTAssertTrue(board.writeObjects(items.compactMap { $0.item as? NSURL }))
+        }
+        for (row, expected) in [(2, ["1.pdf", "10.pdf"]), (1, ["2.pdf"])] {
+            let down = try event(.leftMouseDown, row)
+            let target = try XCTUnwrap(window.contentView?.hitTest(down.locationInWindow))
+            XCTAssertTrue(target === view)
+            target.mouseDown(with: down)
+            target.mouseDragged(with: try event(.leftMouseDragged, row, dx: 2))
+            XCTAssertEqual(drags, row == 2 ? 0 : 1)
+            target.mouseDragged(with: try event(.leftMouseDragged, row, dx: 30))
+            target.mouseUp(with: try event(.leftMouseUp, row, dx: 30))
+            let urls = try XCTUnwrap(board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])
+            XCTAssertEqual(urls.map(\.lastPathComponent), expected)
+            XCTAssertEqual(view.selectedRowIndexes, [0, 2])
+        }
+        XCTAssertEqual(drags, 2)
         XCTAssertEqual(opens, 0)
     }
 

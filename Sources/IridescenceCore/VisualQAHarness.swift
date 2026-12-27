@@ -583,8 +583,28 @@ extension VisualQAHarness {
               let second = sidebar.item(atRow: 1) as? WorkspaceNode,
               sidebar.accessibilityLabel() == "Workspace files" else { exit(3) }
         let board = FileActions.clipboard
-        guard app.workspaceController.outlineView(sidebar, writeItems: [first, second], to: board),
-              board.pasteboardItems?.count == 2 else { exit(4) }
+        let list = app.workspaceController.workspaceList
+        let liveDrag = list.startDrag
+        list.startDrag = { _, items, _, _ in
+            board.clearContents()
+            _ = board.writeObjects(items.compactMap { $0.item as? NSURL })
+        }
+        let row = list.rect(ofRow: 0)
+        let point = list.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type,
+                location: NSPoint(x: point.x + (type == .leftMouseDown ? 0 : 20), y: point.y),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+            else { exit(4) }
+            switch type {
+            case .leftMouseDown: list.mouseDown(with: event)
+            case .leftMouseDragged: list.mouseDragged(with: event)
+            default: list.mouseUp(with: event)
+            }
+        }
+        list.startDrag = liveDrag
+        guard board.pasteboardItems?.count == 2, app.tabManager.tabCount == 0 else { exit(4) }
         func invoke(_ item: NSMenuItem?) -> Bool {
             guard let item, let action = item.action else { return false }
             return NSApp.sendAction(action, to: item.target, from: item)

@@ -91,7 +91,7 @@ def build():
     if len(names) < 59 or not {'testNativeFilesAndDuplicatesAreAtomic', 'testWorkspaceClickSelection'} <= set(names):
         raise ValueError('incomplete test discovery')
     (out / 'shots').mkdir(exist_ok=True)
-    for name in ('selection-light.png', 'selection-dark.png'):
+    for name in ('selection-light.png', 'selection-dark.png', 'reading-light.png', 'reading-dark.png'):
         shutil.copyfile(unit / 'shots' / name, out / 'shots' / name)
     passed()
     begin('xcode-and-signature')
