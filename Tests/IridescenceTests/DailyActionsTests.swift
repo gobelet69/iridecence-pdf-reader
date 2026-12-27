@@ -124,8 +124,19 @@ final class DailyActionsTests: XCTestCase {
             }
             return pixels
         }
+        // Sample the empty area to the right of each filename, away from borders.
+        func fill(_ row: Int, in pixels: NSBitmapImageRep) throws -> NSColor {
+            let panel = sidebar.containerView
+            let frame = view.rect(ofRow: row)
+            let point = panel.convert(NSPoint(x: frame.maxX - 28, y: frame.midY), from: view)
+            let y = panel.isFlipped ? point.y : panel.bounds.height - point.y
+            return try XCTUnwrap(pixels.colorAt(x: Int(point.x * CGFloat(pixels.pixelsWide) / panel.bounds.width),
+                                                 y: Int(y * CGFloat(pixels.pixelsHigh) / panel.bounds.height))?
+                .usingColorSpace(.sRGB))
+        }
+        var readingFill: [String: NSColor] = [:]
         for theme in ["light", "dark"] {
-            _ = try render(theme, state: "reading")
+            readingFill[theme] = try fill(0, in: render(theme, state: "reading"))
             XCTAssertTrue(try icon(0) === unselected)
         }
         try click(2, .command)
@@ -150,22 +161,14 @@ final class DailyActionsTests: XCTestCase {
         XCTAssertEqual(opens.count, before)
         XCTAssertEqual(header.accessibilityValue() as? String, "Exemples, 3 selected")
         for theme in ["light", "dark"] {
-            let panel = sidebar.containerView
             let pixels = try render(theme, state: "selection")
-            // Sample the empty area to the right of each filename, away from borders.
-            func fill(_ row: Int) throws -> NSColor {
-                let frame = view.rect(ofRow: row)
-                let point = panel.convert(NSPoint(x: frame.maxX - 28, y: frame.midY), from: view)
-                let y = panel.isFlipped ? point.y : panel.bounds.height - point.y
-                return try XCTUnwrap(pixels.colorAt(x: Int(point.x * CGFloat(pixels.pixelsWide) / panel.bounds.width),
-                                                     y: Int(y * CGFloat(pixels.pixelsHigh) / panel.bounds.height))?
-                    .usingColorSpace(.sRGB))
-            }
-            let plain = try fill(1)
+            let reading = try XCTUnwrap(readingFill[theme])
+            let plain = try fill(1, in: pixels)
             XCTAssertFalse(try icon(1) === checked)
             for row in [0, 2, 3] {
                 XCTAssertTrue(try icon(row) === checked)
-                let marked = try fill(row)
+                let marked = try fill(row, in: pixels)
+                XCTAssertEqual(marked, reading, "Row \(row) should use the reading highlight in \(theme) mode")
                 XCTAssertGreaterThan(max(abs(plain.redComponent - marked.redComponent),
                                          abs(plain.greenComponent - marked.greenComponent),
                                          abs(plain.blueComponent - marked.blueComponent)), 0.04)

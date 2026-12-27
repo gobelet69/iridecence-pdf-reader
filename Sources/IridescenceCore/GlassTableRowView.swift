@@ -60,9 +60,7 @@ public final class GlassTableRowView: NSTableRowView {
         let inset = capsuleRect()
         if usesWorkspaceSelection && ((showsFileChoice && isSelected) || marksActiveDocument) {
             let path = NSBezierPath(roundedRect: inset, xRadius: UIConstants.radiusRow, yRadius: UIConstants.radiusRow)
-            let picked = showsFileChoice && isSelected
-            let color = picked ? NSColor.controlAccentColor : NSColor.labelColor
-            color.withAlphaComponent(picked ? 0.24 : 0.075).setFill()
+            NSColor.labelColor.withAlphaComponent(0.075).setFill()
             path.fill()
             if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
                 NSColor.secondaryLabelColor.setStroke()
