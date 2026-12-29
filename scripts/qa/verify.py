@@ -86,8 +86,8 @@ def build():
     names = re.findall(r"Test Case '.*? (test\w+)\]' passed", tests)
     report['passed_tests'] = names
     report['layout_warnings'] = tests.count('Conflicting constraints detected')
-    if report['layout_warnings'] > 1:
-        raise ValueError('additional layout conflicts')
+    if report['layout_warnings']:
+        raise ValueError('layout conflicts')
     if len(names) < 65 or not {'testNativeFilesAndDuplicatesAreAtomic', 'testWorkspaceClickSelection', 'testRuntimeConfigurationSecurityGuards'} <= set(names):
         raise ValueError('incomplete test discovery')
     (out / 'shots').mkdir(exist_ok=True)
@@ -157,11 +157,15 @@ def matrix():
     series = {side: defaultdict(list) for side in ('baseline', 'candidate')}
     series['baseline']['bundle_bytes'].append(size(reference_app))
     series['candidate']['bundle_bytes'].append(size(app))
-    regions = []
-    for i in range(3):
-        for side in (['baseline', 'candidate'] if i % 2 == 0 else ['candidate', 'baseline']):
-            begin(f'{side}-{i + 1}')
-            for mode in ('text-1000', 'index', 'scan-100', 'geometry'):
+    # Pair like workloads back to back. Each version goes first equally often.
+    rounds = 4
+    report['rounds'] = rounds
+    startup = defaultdict(list)
+    for i in range(rounds):
+        order = ('baseline', 'candidate') if i % 2 == 0 else ('candidate', 'baseline')
+        for mode in ('text-1000', 'index', 'scan-100', 'geometry'):
+            begin(f'{mode}-{i + 1}')
+            for side in order:
                 dest = work / f'{side}-{mode}-{i}'
                 arg = dict(index=dest / 'legacy.bin', geometry=dest / 'shots', **{'scan-100': 15}).get(mode, 1)
                 result = run(work / side, fixtures, mode, arg, env=isolated(dest), timeout=180)
@@ -169,20 +173,29 @@ def matrix():
                     continue
                 for key, value in parse(mode, result).items():
                     series[side][key].append(value)
-                if mode == 'text-1000' and side == 'candidate':
-                    captures = [list(map(float, line.split()[1:])) for line in result.splitlines() if line.startswith('region ')]
-                    if len(captures) != 20 or captures[-1][1] - captures[4][1] > 64 * 1024**2:
-                        raise ValueError('capture count or footprint growth')
-                    regions.extend(row[0] for row in captures)
+                if mode != 'index':
+                    for phase in ('appkit_start', 'reader_setup'):
+                        value = float(re.search(rf'^{phase} ([0-9.]+)', result, re.M)[1])
+                        startup[f'{side}.{mode}.{phase}_ms'].append(value)
             passed()
+    report['startup'] = {key: summarize(values) for key, values in startup.items()}
+
+    # Candidate-only rendering must not warm or evict caches between paired probes.
+    begin('regions')
+    regions = []
+    for i in range(rounds):
+        result = run(work / 'candidate', fixtures, 'regions', env=isolated(work / f'regions-{i}'), timeout=180)
+        captures = [list(map(float, line.split()[1:])) for line in result.splitlines() if line.startswith('region ')]
+        if len(captures) != 20 or captures[-1][1] - captures[4][1] > 64 * 1024**2:
+            raise ValueError('capture count or footprint growth')
+        regions.extend(row[0] for row in captures)
     report['region_ms'] = summarize(regions)
-    if len(regions) != 60:
-        raise ValueError('missing captures')
+    passed()
     begin('visual-diff')
     report['visual'] = {}
     shots = out / 'shots'
     shots.mkdir(exist_ok=True)
-    for i in range(3):
+    for i in range(rounds):
         for width in (740, 900, 1080, 1280):
             for theme in ('light', 'dark'):
                 name = f'workspace-{width}-{theme}.png'
@@ -200,6 +213,9 @@ def matrix():
     passed()
     begin('performance-budgets')
     for key, values in series['baseline'].items():
+        expected = 1 if key == 'bundle_bytes' else rounds
+        if len(values) != expected or len(series['candidate'][key]) != expected:
+            raise ValueError('unpaired samples')
         report['measurements'][key] = compare(key, values, series['candidate'][key])
     if any(v['status'] == 'FAIL' for v in report['measurements'].values()):
         raise ValueError('regression')
@@ -235,10 +251,11 @@ finally:
     automation = 'PASS' if report['status'] == 'BLOCKED' and stage == 'interactive-evidence' else report['status']
     lines = [automation + ' automated gates', 'Interactive ' + report['interactive']]
     if report.get('layout_warnings'):
-        lines.append('WARN Existing compact sidebar layout constraint warning')
+        lines.append('FAIL AppKit constraint conflict')
     lines.extend(s['status'] + ' ' + s['name'] for s in report['stages'])
     for key, entry in report['measurements'].items():
-        lines.append(f"{entry['status']} {key} {entry['baseline']['median']:.4f} -> {entry['candidate']['median']:.4f}")
+        why = ''.join(' ' + reason for reason in entry['reasons'])
+        lines.append(f"{entry['status']} {key} {entry['baseline']['median']:.4f} -> {entry['candidate']['median']:.4f}{why}")
     (out / 'summary.txt').write_text('\n'.join(lines) + '\n')
     print(*lines, sep='\n')
     print('QA report', out)

@@ -56,6 +56,7 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
     let application = NSApplication.shared
     application.setActivationPolicy(.prohibited)
     application.finishLaunching()
+    let appKitReady = ContinuousClock.now
     let settings = SettingsManager.shared
     settings.rememberRecents = false
     settings.deepWorkspaceSearch = false
@@ -68,7 +69,11 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
     let window = app.window!
     window.setContentSize(NSSize(width: 1080, height: 600))
     window.contentView?.layoutSubtreeIfNeeded()
-    measure("home_ready", start.duration(to: .now))
+    let ready = ContinuousClock.now
+    measure("home_ready", start.duration(to: ready))
+    // Diagnostics only. Keep the end-to-end startup budget, including AppKit.
+    measure("appkit_start", start.duration(to: appKitReady))
+    measure("reader_setup", appKitReady.duration(to: ready))
     let workspaces = ["cycles-b", "cycles-a"].map { fixtures.appendingPathComponent($0) }
     let controller = app.pdfPageThumbnailController!
     let nameParts = caseName.split(separator: "-")
@@ -244,12 +249,8 @@ if args[2] == "index" {
         precondition(!result.text.isEmpty)
         print("recognized_characters", result.text.count)
     }.value
-} else {
-    try runUIWithTeardown(fixtures, caseName: args[2], iterations: Int(args[3])!)
-}
-
+} else if args[2] == "regions" {
 #if READER_COPY_QA
-if args[2] == "text-1000" {
     let source = fixtures.appendingPathComponent("scan-100.pdf")
     let document = PDFDocument(url: source)!
     for i in 0..<20 {
@@ -263,5 +264,9 @@ if args[2] == "text-1000" {
         }
     }
     measure("region_closed")
-}
+#else
+    preconditionFailure("Region probe requires READER_COPY_QA")
 #endif
+} else {
+    try runUIWithTeardown(fixtures, caseName: args[2], iterations: Int(args[3])!)
+}

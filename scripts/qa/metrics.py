@@ -68,7 +68,14 @@ def compare(key, before, after):
         floor, fraction = 16 * 1024 * 1024, .25
     # Never allow one extreme run to remove the regression ceiling.
     limit = max(floor, base * fraction, min(3 * noise, base * .8))
-    noisy = max(before) - min(before) > max(floor, base * fraction)
-    status = 'FAIL' if delta > limit else 'WARN' if noisy or delta > max(floor, base * fraction) else 'PASS'
+    nominal = max(floor, base * fraction)
+    reasons = []
+    if max(before) - min(before) > nominal:
+        reasons.append('baseline_spread')
+    if delta > limit:
+        reasons.append('over_budget')
+    elif delta > nominal:
+        reasons.append('noise_adjusted')
+    status = 'FAIL' if delta > limit else 'WARN' if reasons else 'PASS'
     return dict(baseline=summarize(before), candidate=summarize(after), delta=delta,
-                mad=noise, allowed_delta=limit, status=status)
+                mad=noise, allowed_delta=limit, nominal_delta=nominal, reasons=reasons, status=status)

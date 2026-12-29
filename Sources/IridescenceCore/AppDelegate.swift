@@ -209,7 +209,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public private(set) var pdfOutlineController: PDFOutlineController!
     public private(set) var pdfSearchController: PDFSearchController!
     public private(set) var bookmarksInspectorController: BookmarksInspectorController!
-    public private(set) var commandPaletteController: CommandPaletteController!
+    private(set) var loadedPalette: CommandPaletteController?
+    public var commandPaletteController: CommandPaletteController {
+        if let loadedPalette { return loadedPalette }
+        let palette = makeCommandPalette()
+        loadedPalette = palette
+        return palette
+    }
 
     public private(set) var pdfView: PDFView!
     public private(set) var pdfPageThumbnailController: PDFPageThumbnailController!
@@ -418,14 +424,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         centerEffect.addSubview(pageInset)
         centerEffect.addSubview(pdfView)
 
-        tabBarHeightConstraint = tabBarView.heightAnchor.constraint(equalToConstant: 0.0)
+        // Collapse the space reserved for tabs, not the controls within the hidden bar.
+        tabBarHeightConstraint = pageInset.topAnchor.constraint(equalTo: centerEffect.topAnchor)
         NSLayoutConstraint.activate([
             tabBarView.topAnchor.constraint(equalTo: centerEffect.topAnchor),
             tabBarView.leadingAnchor.constraint(equalTo: centerEffect.leadingAnchor),
             tabBarView.trailingAnchor.constraint(equalTo: centerEffect.trailingAnchor),
             tabBarHeightConstraint,
 
-            pageInset.topAnchor.constraint(equalTo: tabBarView.bottomAnchor),
+            tabBarView.heightAnchor.constraint(equalToConstant: TabBarView.barHeight),
             pageInset.leadingAnchor.constraint(equalTo: centerEffect.leadingAnchor),
             pageInset.trailingAnchor.constraint(equalTo: centerEffect.trailingAnchor),
             pageInset.heightAnchor.constraint(equalToConstant: 24),
@@ -580,9 +587,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let savedRightMode = min(max(UserDefaults.standard.integer(forKey: SettingsKeys.rightSidebarMode), 0), 4)
         switchSidebarToIndex(savedRightMode)
 
-        // 4. Home Screen & Command Palette
+        // 4. Home Screen
         homeScreenController = HomeScreenController()
-        commandPaletteController = CommandPaletteController()
 
         NotificationCenter.default.addObserver(
             self,
@@ -598,7 +604,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         )
 
         // Default to Home screen on cold launch unless a document is opened
-        showHomeScreen(nil)
+        displayHome(refresh: false)
         WindowGeometry.sanitizeWindow(window, kind: .home)
         if !VisualQAHarness.isProbe { window.makeKeyAndOrderFront(nil) }
     }
@@ -697,29 +703,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             self?.openDocument(nil)
         }
 
-        commandPaletteController.workspaceFilesProvider = { [weak self] in
-            self?.paletteWorkspaceFiles ?? []
-        }
-        commandPaletteController.workspaceRootProvider = { [weak self] in
-            guard let self, self.contentMode == .workspace else { return nil }
-            return self.workspaceController.rootNode?.path
-        }
-        commandPaletteController.recentFilesProvider = {
-            UserDefaults.standard.stringArray(forKey: SettingsKeys.recentFiles) ?? []
-        }
-        commandPaletteController.outlineEntriesProvider = { [weak self] in
-            self?.pdfOutlineController.flattenedEntries() ?? []
-        }
-        commandPaletteController.currentDocumentBookmarksProvider = { [weak self] in
-            guard let activePath = self?.tabManager.activeTab?.path, !activePath.isEmpty else {
-                return BookmarksManager.shared.loadAllBookmarks()
-            }
-            return BookmarksManager.shared.getBookmarks(forDocument: activePath)
-        }
-        commandPaletteController.onTriggerAction = { [weak self] action in
-            self?.handlePaletteAction(action)
-        }
-
         SettingsWindowController.shared.onSettingsChanged = { [weak self] in
             self?.applyRuntimeSettings()
         }
@@ -729,6 +712,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             self.updateWorkspaceIndex(rootPath: root, reload: true)
         }
 
+    }
+
+    private func makeCommandPalette() -> CommandPaletteController {
+        let palette = CommandPaletteController()
+        palette.workspaceFilesProvider = { [weak self] in
+            self?.paletteWorkspaceFiles ?? []
+        }
+        palette.workspaceRootProvider = { [weak self] in
+            guard let self, self.contentMode == .workspace else { return nil }
+            return self.workspaceController.rootNode?.path
+        }
+        palette.recentFilesProvider = {
+            UserDefaults.standard.stringArray(forKey: SettingsKeys.recentFiles) ?? []
+        }
+        palette.outlineEntriesProvider = { [weak self] in
+            self?.pdfOutlineController.flattenedEntries() ?? []
+        }
+        palette.currentDocumentBookmarksProvider = { [weak self] in
+            guard let activePath = self?.tabManager.activeTab?.path, !activePath.isEmpty else {
+                return BookmarksManager.shared.loadAllBookmarks()
+            }
+            return BookmarksManager.shared.getBookmarks(forDocument: activePath)
+        }
+        palette.onTriggerAction = { [weak self] action in
+            self?.handlePaletteAction(action)
+        }
+
+        return palette
     }
 
     private func makeHomeRail() -> NSView {
@@ -962,6 +973,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let height = visible ? Self.readerRailHeight : 0
         let splitHeight = max(0, size.height - height)
         splitViewController.view.frame = NSRect(x: 0, y: 0, width: size.width, height: splitHeight)
+        // Hidden controls still participate in Auto Layout at their intrinsic height.
+        guard visible else { return }
         readerRail.frame = NSRect(x: 0, y: splitHeight, width: size.width, height: height)
         readerRailSeam.frame = NSRect(x: 0, y: splitHeight - 1, width: size.width, height: 1)
     }
@@ -1210,8 +1223,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         indexedWorkspaceRoot = root
         indexingWorkspaceRoot = root
 
-        if commandPaletteController.panel.isVisible, commandPaletteController.searchField.stringValue.hasPrefix("//") {
-            commandPaletteController.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        if let palette = loadedPalette, palette.panel.isVisible, palette.searchField.stringValue.hasPrefix("//") {
+            palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         }
         guard let root else { return }
         workspaceIndexTask = Task.detached(priority: .utility) { [weak self] in
@@ -1227,9 +1240,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                    !self.pdfSearchController.searchField.stringValue.isEmpty {
                     self.pdfSearchController.performSearch(self.pdfSearchController.searchField.stringValue)
                 }
-                if self.commandPaletteController.panel.isVisible,
-                   self.commandPaletteController.searchField.stringValue.hasPrefix("//") {
-                    self.commandPaletteController.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+                if let palette = self.loadedPalette, palette.panel.isVisible,
+                   palette.searchField.stringValue.hasPrefix("//") {
+                    palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
                 }
             }
         }
@@ -1255,8 +1268,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             await MainActor.run {
                 guard let self, self.paletteWorkspaceScanID == scanID else { return }
                 self.paletteWorkspaceFiles = files
-                if self.commandPaletteController.panel.isVisible {
-                    self.commandPaletteController.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+                if let palette = self.loadedPalette, palette.panel.isVisible {
+                    palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
                 }
             }
         }
@@ -1292,6 +1305,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc public func showHomeScreen(_ sender: Any?) {
+        displayHome(refresh: true)
+    }
+
+    private func displayHome(refresh: Bool) {
         cancelDocumentActions()
         if contentMode == .workspace { saveWorkspaceSession(root: workspaceController.rootNode?.path) }
         if let active = tabManager.activeTab {
@@ -1302,7 +1319,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         updateWorkspaceIndex(rootPath: nil)
         pdfSearchController.cancelAndReset()
         window.toolbar?.isVisible = true
-        homeScreenController.refreshContent()
+        // HomeScreenController already populates recents and favorites during initialization.
+        if refresh { homeScreenController.refreshContent() }
         window.title = "Iridescence PDF Reader"
         window.subtitle = ""
         window.titlebarAppearsTransparent = true
