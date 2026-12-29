@@ -1,5 +1,5 @@
 import unittest
-from metrics import compare, parse, summarize
+from metrics import compare, parse, startup_sample, summarize
 
 
 class Gates(unittest.TestCase):
@@ -21,6 +21,13 @@ class Gates(unittest.TestCase):
         for result in ('', 'cold_build nan 1 1 1 1', 'cold_build 10 1 1 1 1'):
             with self.assertRaises(ValueError):
                 parse('index', result)
+
+    def test_startup_timing_includes_appkit(self):
+        sample = 'home_ready 300 1 1 1 1\nappkit_start 230 1 1 1 1\nreader_setup 70 1 1 1 1\n'
+        self.assertEqual(startup_sample(sample)['home_ready'], 300)
+        for invalid in (sample * 2, sample.replace('300', '70'), sample.replace('230', 'nan'), ''):
+            with self.assertRaises(ValueError):
+                startup_sample(invalid)
 
     def test_sample_size(self):
         self.assertNotIn('p95', summarize([1, 2, 3]))

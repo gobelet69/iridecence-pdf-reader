@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 
-from metrics import compare, parse, summarize
+from metrics import compare, parse, startup_sample, summarize
 
 BASE = '5efe8dccd6dde042da7452e1a3b28cd5fb58e8b0'
 root = Path.cwd()
@@ -160,7 +160,21 @@ def matrix():
     # Pair like workloads back to back. Each version goes first equally often.
     rounds = 4
     report['rounds'] = rounds
+    launches = 5
+    report['launches_per_round'] = launches
     startup = defaultdict(list)
+
+    def record_startup(side, mode, result, full):
+        phases = startup_sample(result)
+        total = phases.pop('home_ready')
+        if full:
+            # parse() already counted this launch. Preserve the full-run subset for diagnosis.
+            startup[f'{side}.{mode}.full_run_ms'].append(total)
+        else:
+            series[side][mode + '.home_ready_ms'].append(total)
+        for phase, value in phases.items():
+            startup[f'{side}.{mode}.{phase}_ms'].append(value)
+
     for i in range(rounds):
         order = ('baseline', 'candidate') if i % 2 == 0 else ('candidate', 'baseline')
         for mode in ('text-1000', 'index', 'scan-100', 'geometry'):
@@ -174,9 +188,14 @@ def matrix():
                 for key, value in parse(mode, result).items():
                     series[side][key].append(value)
                 if mode != 'index':
-                    for phase in ('appkit_start', 'reader_setup'):
-                        value = float(re.search(rf'^{phase} ([0-9.]+)', result, re.M)[1])
-                        startup[f'{side}.{mode}.{phase}_ms'].append(value)
+                    record_startup(side, mode, result, full=True)
+            if mode != 'index' and mode != 'geometry':
+                # Same launch code in fresh processes. No retries or discarded samples.
+                for j in range(1, launches):
+                    for side in (order[::-1] if j % 2 else order):
+                        dest = work / f'{side}-{mode}-{i}-home-{j}'
+                        result = run(work / side, fixtures, 'home', env=isolated(dest), timeout=45)
+                        record_startup(side, mode, result, full=False)
             passed()
     report['startup'] = {key: summarize(values) for key, values in startup.items()}
 
@@ -214,6 +233,8 @@ def matrix():
     begin('performance-budgets')
     for key, values in series['baseline'].items():
         expected = 1 if key == 'bundle_bytes' else rounds
+        if key.endswith('.home_ready_ms'):
+            expected *= launches
         if len(values) != expected or len(series['candidate'][key]) != expected:
             raise ValueError('unpaired samples')
         report['measurements'][key] = compare(key, values, series['candidate'][key])

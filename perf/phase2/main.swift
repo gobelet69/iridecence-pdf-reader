@@ -50,8 +50,7 @@ func runSerialization() {
 }
 
 @MainActor
-func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
-    -> (Weak<AppDelegate>, Weak<PDFPageThumbnailController>, Weak<WorkspaceOutlineController>) {
+func launchHome() -> AppDelegate {
     let start = ContinuousClock.now
     let application = NSApplication.shared
     application.setActivationPolicy(.prohibited)
@@ -74,6 +73,14 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
     // Diagnostics only. Keep the end-to-end startup budget, including AppKit.
     measure("appkit_start", start.duration(to: appKitReady))
     measure("reader_setup", appKitReady.duration(to: ready))
+    return app
+}
+
+@MainActor
+func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
+    -> (Weak<AppDelegate>, Weak<PDFPageThumbnailController>, Weak<WorkspaceOutlineController>) {
+    let app = launchHome()
+    let window = app.window!
     let workspaces = ["cycles-b", "cycles-a"].map { fixtures.appendingPathComponent($0) }
     let controller = app.pdfPageThumbnailController!
     let nameParts = caseName.split(separator: "-")
@@ -219,6 +226,9 @@ let args = CommandLine.arguments
 let fixtures = URL(fileURLWithPath: args[1])
 if args[2] == "index" {
     try runIndex(fixtures, cache: URL(fileURLWithPath: args[3]))
+} else if args[2] == "home" {
+    let app = launchHome()
+    app.window.close()
 } else if args[2] == "serialize" {
     runSerialization()
 } else if args[2] == "geometry" {

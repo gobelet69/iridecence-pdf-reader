@@ -45,6 +45,22 @@ def parse(mode, output):
     return {mode + '.' + k: v for k, v in result.items()}
 
 
+def startup_sample(output):
+    phases = {}
+    for line in output.splitlines():
+        parts = line.split()
+        if parts and parts[0] in ('home_ready', 'appkit_start', 'reader_setup'):
+            if len(parts) != 6 or parts[0] in phases:
+                raise ValueError('bad startup stage')
+            value = float(parts[1])
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError('invalid startup duration')
+            phases[parts[0]] = value
+    if len(phases) != 3 or abs(phases['home_ready'] - phases['appkit_start'] - phases['reader_setup']) > .01:
+        raise ValueError('incomplete startup timing')
+    return phases
+
+
 def summarize(values):
     result = dict(median=median(values), samples=values)
     if len(values) >= 20:
