@@ -295,7 +295,11 @@ jobs:
             fi
             ./scripts/updates/generate-appcast.sh "${APPCAST_ARGS[@]}"
 
-            find "$APPCAST_WORK" -maxdepth 1 -name '*.delta' -exec cp {} dist/ \;
+            # GitHub replaces spaces with dots in asset names. Sign again after normalizing URLs.
+            python3 scripts/updates/stage-github-deltas.py "$APPCAST_WORK" dist "$DOWNLOAD_PREFIX"
+            SIGN_UPDATE="$(./scripts/updates/ensure-sparkle-tools.sh)/sign_update"
+            printf '%s\n' "$SPARKLE_PRIVATE_ED_KEY" | "$SIGN_UPDATE" --ed-key-file - "$APPCAST_WORK/appcast.xml"
+            printf '%s\n' "$SPARKLE_PRIVATE_ED_KEY" | "$SIGN_UPDATE" --verify --ed-key-file - "$APPCAST_WORK/appcast.xml"
             (cd dist && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | xargs -0 shasum -a 256 > SHA256SUMS.txt)
 
             ./scripts/updates/validate-release.sh \

@@ -1,9 +1,33 @@
 import unittest
+from pathlib import Path
+from runpy import run_path
+from tempfile import TemporaryDirectory
 from interactive import CHECKS, decision
 from metrics import compare, parse, startup_sample, summarize
 
 
 class Gates(unittest.TestCase):
+    def test_github_delta_names_and_incomplete_distribution(self):
+        stage = run_path(str(Path(__file__).resolve().parents[1] / 'updates/stage-github-deltas.py'))['stage']
+        with TemporaryDirectory() as scratch:
+            work = Path(scratch)
+            dist = work / 'dist'
+            dist.mkdir()
+            feed = work / 'appcast.xml'
+            feed.write_text('<rss xmlns:sparkle="urn:sparkle"><sparkle:deltas>'
+                            '<enclosure url="https://example.org/new/A%20B.delta" length="3"/>'
+                            '<enclosure url="https://example.org/old/A%20B.delta" length="2"/>'
+                            '</sparkle:deltas></rss>')
+            with self.assertRaises(FileNotFoundError):
+                stage(work, dist, 'https://example.org/new/')
+            (work / 'A B.delta').write_bytes(b'abc')
+            stage(work, dist, 'https://example.org/new/')
+            self.assertIn('new/A.B.delta', feed.read_text())
+            self.assertIn('old/A%20B.delta', feed.read_text())
+            self.assertEqual((dist / 'A.B.delta').read_bytes(), b'abc')
+            with self.assertRaises(ValueError):
+                stage(work, dist, 'https://example.org/new/')
+
     def test_interactive_release_attestation(self):
         report = dict(commit='abc', dirty=False)
         complete = dict.fromkeys(CHECKS, 'PASS') | dict(commit='abc')
