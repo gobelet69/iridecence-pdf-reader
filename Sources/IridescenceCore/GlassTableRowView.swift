@@ -10,6 +10,8 @@ public final class GlassTableRowView: NSTableRowView {
     var marksActiveDocument = false {
         didSet { if oldValue != marksActiveDocument { needsDisplay = true } }
     }
+    var usesWorkspaceSelection = false
+    var showsFileChoice = false
     var usesNeutralSelection = false
     var usesActiveBezelSelection = false
 
@@ -48,7 +50,7 @@ public final class GlassTableRowView: NSTableRowView {
     }
 
     public override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected, !marksActiveDocument, !usesNeutralSelection, !usesActiveBezelSelection, bounds.width > 12, bounds.height > 4 else { return }
+        guard isSelected, !usesWorkspaceSelection, !marksActiveDocument, !usesNeutralSelection, !usesActiveBezelSelection, bounds.width > 12, bounds.height > 4 else { return }
         ReaderAppearance.drawSelection(in: capsuleRect(), radius: UIConstants.radiusRow,
                                        emphasized: isEmphasized && window?.isKeyWindow == true)
     }
@@ -56,7 +58,16 @@ public final class GlassTableRowView: NSTableRowView {
     public override func drawBackground(in dirtyRect: NSRect) {
         guard bounds.width > 12, bounds.height > 4 else { return }
         let inset = capsuleRect()
-        if usesNeutralSelection && isSelected {
+        // While choosing files, only highlight the rows that an action will target.
+        if usesWorkspaceSelection && (showsFileChoice ? isSelected : marksActiveDocument) {
+            let path = NSBezierPath(roundedRect: inset, xRadius: UIConstants.radiusRow, yRadius: UIConstants.radiusRow)
+            NSColor.labelColor.withAlphaComponent(0.075).setFill()
+            path.fill()
+            if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+                NSColor.secondaryLabelColor.setStroke()
+                path.stroke()
+            }
+        } else if usesNeutralSelection && isSelected {
             let path = NSBezierPath(roundedRect: inset, xRadius: UIConstants.radiusRow, yRadius: UIConstants.radiusRow)
             ReaderAppearance.neutralControlFill.setFill()
             path.fill()
@@ -64,7 +75,7 @@ public final class GlassTableRowView: NSTableRowView {
                 NSColor.secondaryLabelColor.setStroke()
                 path.stroke()
             }
-        } else if marksActiveDocument || (usesActiveBezelSelection && isSelected) {
+        } else if (!usesWorkspaceSelection && marksActiveDocument) || (usesActiveBezelSelection && isSelected) {
             ReaderAppearance.drawActiveControl(in: inset, radius: 6, pixel: 1 / (window?.backingScaleFactor ?? 1))
         } else if isHovered && !isSelected {
             ReaderAppearance.drawHover(in: inset, radius: UIConstants.radiusRow)

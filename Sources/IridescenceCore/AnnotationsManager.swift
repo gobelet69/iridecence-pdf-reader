@@ -161,7 +161,7 @@ public enum AnnotationsManager {
         return false
     }
 
-    public static func getDocumentAnnotations(in doc: PDFDocument) -> [AnnotationSummary] {
+    public static func getDocumentAnnotations(in doc: PDFDocument, fullText: Bool = false) -> [AnnotationSummary] {
         var results: [AnnotationSummary] = []
         let pageCount = min(doc.pageCount, 25_000)
 
@@ -183,9 +183,11 @@ public enum AnnotationsManager {
                 if preview.isEmpty, let sel = page.selection(for: bounds), let str = sel.string {
                     preview = str.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
-                preview = preview.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-                if preview.count > 80 {
-                    preview = String(preview.prefix(80)) + "…"
+                if !fullText {
+                    preview = preview.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+                    if preview.count > 80 {
+                        preview = String(preview.prefix(80)) + "…"
+                    }
                 }
 
                 results.append(AnnotationSummary(

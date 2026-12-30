@@ -68,7 +68,7 @@ build_test_version() {
     APP_BUNDLE_ID="$DEFAULT_TEST_BUNDLE_ID" \
     SPARKLE_FEED_URL="$FEED_URL" \
     SPARKLE_PUBLIC_ED_KEY="$TEST_PUB_KEY" \
-    "$ROOT_DIR/build_app.sh"
+    "$ROOT_DIR/build_app.sh" --bundle-only
     "$SCRIPT_DIR/validate-release.sh" --bundle "$bundle" --mode update-testing --public-key "$TEST_PUB_KEY" >/dev/null
 }
 

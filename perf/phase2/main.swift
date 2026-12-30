@@ -50,11 +50,12 @@ func runSerialization() {
 }
 
 @MainActor
-func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
-    -> (Weak<AppDelegate>, Weak<PDFPageThumbnailController>, Weak<WorkspaceOutlineController>) {
+func launchHome() -> AppDelegate {
+    let start = ContinuousClock.now
     let application = NSApplication.shared
     application.setActivationPolicy(.prohibited)
     application.finishLaunching()
+    let appKitReady = ContinuousClock.now
     let settings = SettingsManager.shared
     settings.rememberRecents = false
     settings.deepWorkspaceSearch = false
@@ -66,6 +67,20 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
     app.buildMainWindowAndViews()
     let window = app.window!
     window.setContentSize(NSSize(width: 1080, height: 600))
+    window.contentView?.layoutSubtreeIfNeeded()
+    let ready = ContinuousClock.now
+    measure("home_ready", start.duration(to: ready))
+    // Diagnostics only. Keep the end-to-end startup budget, including AppKit.
+    measure("appkit_start", start.duration(to: appKitReady))
+    measure("reader_setup", appKitReady.duration(to: ready))
+    return app
+}
+
+@MainActor
+func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
+    -> (Weak<AppDelegate>, Weak<PDFPageThumbnailController>, Weak<WorkspaceOutlineController>) {
+    let app = launchHome()
+    let window = app.window!
     let workspaces = ["cycles-b", "cycles-a"].map { fixtures.appendingPathComponent($0) }
     let controller = app.pdfPageThumbnailController!
     let nameParts = caseName.split(separator: "-")
@@ -103,6 +118,8 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
     }
     pump(window)
     measure("idle")
+    pump(window, 0.6)
+    measure("idle_end")
     var heldPDFs = 0
     var heldTabs = 0
     var heldRoots = 0
@@ -116,6 +133,7 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
             elapsed("reader_open") { app.openFile(at: url, fromWorkspaceSidebar: true) }
             if i == 1 { app.toggleRightSidebar(nil) }
             precondition(app.pdfView.document?.pageCount == pageCount)
+            measure("loaded")
             let pdf = Weak(app.pdfView.document)
             let tab = Weak(app.tabManager.activeTab)
             if iterations == 1 {
@@ -123,6 +141,11 @@ func runUI(_ fixtures: URL, caseName: String, iterations: Int) throws
                     for j in 0..<8 {
                         if let page = app.pdfView.document?.page(at: j * (pageCount / 8)) { app.pdfView.go(to: page) }
                         app.pdfView.layoutSubtreeIfNeeded()
+                    }
+                }
+                elapsed("scroll") {
+                    for step in 0..<12 {
+                        app.pdfView.documentView?.scroll(NSPoint(x: 0, y: CGFloat(step * 180)))
                     }
                 }
                 elapsed("zoom") {
@@ -203,6 +226,21 @@ let args = CommandLine.arguments
 let fixtures = URL(fileURLWithPath: args[1])
 if args[2] == "index" {
     try runIndex(fixtures, cache: URL(fileURLWithPath: args[3]))
+} else if args[2] == "helper" {
+#if READER_COPY_QA && canImport(IridescenceNativeCore)
+    let index = WorkspaceIndex()
+    let folder = fixtures.appendingPathComponent("tabs")
+    index.indexWorkspaceDirectory(folder.path, generation: index.beginWorkspace(), engineModeOverride: 1)
+    precondition(index.snapshot.engine == .helper && index.snapshot.phase == .ready)
+    precondition(index.allDocuments().count == 7)
+    precondition(!index.search("ReaderFixture", within: folder.path).isEmpty)
+    print("helper_ok")
+#else
+    preconditionFailure("Missing native indexer support")
+#endif
+} else if args[2] == "home" {
+    let app = launchHome()
+    app.window.close()
 } else if args[2] == "serialize" {
     runSerialization()
 } else if args[2] == "geometry" {
@@ -233,6 +271,24 @@ if args[2] == "index" {
         precondition(!result.text.isEmpty)
         print("recognized_characters", result.text.count)
     }.value
+} else if args[2] == "regions" {
+#if READER_COPY_QA
+    let source = fixtures.appendingPathComponent("scan-100.pdf")
+    let document = PDFDocument(url: source)!
+    for i in 0..<20 {
+        autoreleasepool {
+            let page = document.page(at: i)!
+            page.rotation = (i % 4) * 90
+            let data = elapsed("region") {
+                PDFCopy.png(page: page, region: CGRect(x: 35, y: 40, width: 530, height: 700))
+            }
+            precondition((data?.count ?? 0) > 1024)
+        }
+    }
+    measure("region_closed")
+#else
+    preconditionFailure("Region probe requires READER_COPY_QA")
+#endif
 } else {
     try runUIWithTeardown(fixtures, caseName: args[2], iterations: Int(args[3])!)
 }

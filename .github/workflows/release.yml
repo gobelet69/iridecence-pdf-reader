@@ -1,11 +1,12 @@
 name: macOS Release
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
+      interactive_report:
+        description: "Interactive QA JSON for this exact commit"
+        type: string
+        required: true
       version:
         description: "Release version without leading v (e.g. 2.6.0 or 2.6.0-beta.1)"
         required: false
@@ -39,6 +40,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve release metadata and channel
         id: meta
@@ -53,14 +55,16 @@ jobs:
           set -euo pipefail
           source scripts/updates/common.sh
 
-          if [[ "$GITHUB_REF_NAME" == v* ]]; then
+          DRY_RUN="$INPUT_DRY_RUN"
+          VERSION="${INPUT_VERSION:-3.0.0-beta.3}"
+          VERSION="${VERSION#v}"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
-            DRY_RUN="false"
-          else
-            VERSION="${INPUT_VERSION:-2.5.0}"
-            VERSION="${VERSION#v}"
-            DRY_RUN="${INPUT_DRY_RUN:-true}"
+          elif [[ "$DRY_RUN" != true ]]; then
+            echo "Live publication requires an explicit version tag."
+            exit 1
           fi
+          git show HEAD:CHANGELOG.md | grep -F "## [$VERSION] "
 
           BUILD_NUM="$(semver_to_build_number "$VERSION")"
           if is_prerelease_version "$VERSION"; then
@@ -89,9 +93,6 @@ jobs:
           echo "feed_url=${FEED_URL}" >> "$GITHUB_OUTPUT"
           echo "download_prefix=${DOWNLOAD_PREFIX}" >> "$GITHUB_OUTPUT"
           echo "Prepared metadata: v${VERSION} (build ${BUILD_NUM}, prerelease=${IS_PRE}, dry_run=${DRY_RUN})"
-
-      - name: Run automated test suite
-        run: swift test --scratch-path /tmp/swift-build
 
       - name: Configure Apple Developer ID (optional)
         env:
@@ -129,8 +130,10 @@ jobs:
             echo "SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
           fi
 
-      - name: Build application, Sparkle ZIP, and DMG
+      - name: Validate release, build application, Sparkle ZIP, and DMG
         env:
+          READER_INTERACTIVE_REPORT: ${{ inputs.interactive_report }}
+          READER_REPORT_DIR: /tmp/reader-report
           CODE_SIGN_IDENTITY: ${{ env.SIGNING_IDENTITY }}
           SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
           SPARKLE_FEED_URL: ${{ steps.meta.outputs.feed_url }}
@@ -144,6 +147,15 @@ jobs:
           ZIP_NAME="Iridescence-PDF-Reader-v${RELEASE_VERSION}-macOS-arm64.zip"
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist/${ZIP_NAME}"
           (cd dist && shasum -a 256 *.dmg *.zip > SHA256SUMS.txt)
+
+      - name: Save synthetic QA evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-qa
+          path: /tmp/reader-report
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Notarize and staple DMG and Sparkle ZIP (when Developer ID credentials are configured)
         if: env.NOTARY_PROFILE != ''
@@ -284,7 +296,7 @@ jobs:
             ./scripts/updates/generate-appcast.sh "${APPCAST_ARGS[@]}"
 
             find "$APPCAST_WORK" -maxdepth 1 -name '*.delta' -exec cp {} dist/ \;
-            (cd dist && shasum -a 256 * > SHA256SUMS.txt)
+            (cd dist && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | xargs -0 shasum -a 256 > SHA256SUMS.txt)
 
             ./scripts/updates/validate-release.sh \
               --bundle "Iridecence PDF Reader.app" \

@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.0.0-beta.3] - Unreleased
+
+- Select multiple PDFs in a workspace with Command-click or Shift-click. Drag files to another app or copy their names, paths or files from the sidebar. File actions are also available on tabs.
+- Copy selected text with page references, copy a PDF region as an image, or copy notes and annotations as Markdown.
+- Rename bookmarks and move between PDFs in sidebar order with Option-Command-Up or Option-Command-Down.
+- Release temporary indexing data when switching folders and skip iCloud PDFs until they are available locally.
+- Load recent files once at startup and create the command palette on first use. Preserve the native indexer, adaptive tab reuse and Index settings from beta 2.
+
 ## [3.0.0-beta.2] - 2026-12-16
 
 - **Settings → Index Tab**: Added a dedicated **Index** panel in Settings with live indexing progress (workspace name, status, progress bar, indexed/skipped/failed counts, cache size, and last update), configurable indexing parameters (automatic indexing on workspace open, out-of-process helper vs in-process engine, indexing speed, max PDF size), and direct **Re-index Workspace**, **Stop**, and **Clear Cache** controls.

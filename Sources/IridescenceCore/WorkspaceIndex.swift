@@ -1079,6 +1079,16 @@ public final class WorkspaceIndex: @unchecked Sendable {
         performanceModeOverride: Int? = nil,
         maxFileSizeBytesOverride: UInt64? = nil
     ) {
+        autoreleasepool {
+            indexLocalPDFs(rootPath, generation: generation, legacyCache: legacyCache,
+                           engineModeOverride: engineModeOverride, performanceModeOverride: performanceModeOverride,
+                           maxFileSizeBytesOverride: maxFileSizeBytesOverride)
+        }
+    }
+
+    private func indexLocalPDFs(_ rootPath: String, generation: UUID, legacyCache: URL,
+                                engineModeOverride: Int?, performanceModeOverride: Int?,
+                                maxFileSizeBytesOverride: UInt64?) {
         let startTime = CFAbsoluteTimeGetCurrent()
         let effectiveEngineMode = engineModeOverride ?? SettingsManager.shared.indexingEngineMode
         let effectivePerfMode = performanceModeOverride ?? SettingsManager.shared.indexingPerformanceMode

@@ -2,12 +2,16 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+if [[ "${1:-}" != "--bundle-only" ]]; then
+    exec ./scripts/verify.sh "$@"
+fi
 # shellcheck source=scripts/updates/common.sh
 source "$SCRIPT_DIR/scripts/updates/common.sh"
 
 PROFILE="${PROFILE:-release}"
 BUILD_DIR="${BUILD_DIR:-/tmp/iridescence-pdf-reader-build}"
-APP_VERSION="${APP_VERSION:-3.0.0-beta.2}"
+APP_VERSION="${APP_VERSION:-3.0.0-beta.3}"
 APP_BUILD="${APP_BUILD:-$(semver_to_build_number "$APP_VERSION")}"
 CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:--}"
 SPARKLE_PUBLIC_ED_KEY="${SPARKLE_PUBLIC_ED_KEY:-}"
@@ -72,6 +76,7 @@ xcodebuild -project "$SCRIPT_DIR/Iridescence.xcodeproj" \
     -target Iridescence \
     -configuration "$XCODE_CONFIG" \
     -clonedSourcePackagesDirPath "$BUILD_DIR/SourcePackages" \
+    MODULE_CACHE_DIR="$BUILD_DIR/ModuleCache" \
     ARCHS=arm64 \
     ONLY_ACTIVE_ARCH=YES \
     SYMROOT="$BUILD_DIR" \

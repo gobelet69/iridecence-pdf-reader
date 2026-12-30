@@ -120,7 +120,7 @@ TOOLS_BIN="$(./scripts/updates/ensure-sparkle-tools.sh)"
 Workflows in `.github/workflows/`:
 
 - **`ci.yml`**: Runs on pushes and PRs with `permissions: contents: read` (no secrets), builds via SwiftPM and `build_app.sh`, runs `swift test`, and validates bundle structure via `scripts/updates/validate-release.sh --mode ci`.
-- **`release.yml`**: Triggers on `v*` tags or manual `workflow_dispatch` (`dry_run: true` by default). Uses `concurrency: release-publication`, SHA-pinned third-party actions, and two jobs:
+- **`release.yml`**: Runs only through manual `workflow_dispatch` (`dry_run: true` by default) with the [required interactive report](validation.md#release-evidence). Live runs require a version tag. Uses `concurrency: release-publication`, SHA-pinned third-party actions, and two jobs:
   1. `prepare_release` (`permissions: contents: write`): Runs `swift test`, builds DMG + Sparkle ZIP, creates differential `.delta` updates against up to 2 recent non-draft releases, generates and signs `appcast.xml` (assigning `--channel prerelease` for `-alpha`/`-beta`/`-rc` tags while preserving stable history), validates artifacts with `validate-release.sh`, and uploads release assets (when `dry_run` is `false`).
   2. `publish_appcast` (`permissions: pages: write`, `id-token: write`, `needs: prepare_release`): Deploys `appcast.xml` to GitHub Pages **after** release assets are published.
 
@@ -141,10 +141,11 @@ Workflows in `.github/workflows/`:
 1. Test locally first with `swift test --scratch-path /tmp/swift-build` and `./scripts/verify.sh`.
 2. Update `CHANGELOG.md` and `build_app.sh` default `APP_VERSION` (if desired for local builds), commit on `main`.
 3. Optionally run **GitHub Actions → macOS Release → Run workflow** with `dry_run: true` to verify signing and artifact generation without publishing.
-4. Create and push an annotated tag:
+4. Once CI and interactive QA pass on the approved commit, create and push an annotated tag. The tag alone will not deploy anything.
    - **Stable**: `git tag -a v2.6.0 -m "Release v2.6.0" && git push origin v2.6.0`
    - **Pre-release**: `git tag -a v2.6.0-beta.1 -m "Release v2.6.0-beta.1" && git push origin v2.6.0-beta.1`
-5. Verify the GitHub Release assets (`.dmg`, `.zip`, `.delta`, `SHA256SUMS.txt`) and confirm `https://<owner>.github.io/<repo>/appcast.xml` serves the new signed entry.
+5. Dispatch **macOS Release** on that exact tag with the interactive report for its commit and `dry_run: false` after publication approval.
+6. Verify the GitHub Release assets (`.dmg`, `.zip`, `.delta`, `SHA256SUMS.txt`) and confirm `https://<owner>.github.io/<repo>/appcast.xml` serves the new signed entry.
 
 ---
 

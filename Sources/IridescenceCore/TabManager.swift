@@ -72,6 +72,8 @@ public final class TabSession {
         _document = nil
         return true
     }
+    var backHistory: [Int] = []
+    var forwardHistory: [Int] = []
 
     public init(
         path: String,
@@ -357,6 +359,10 @@ public final class TabBarView: NSView {
     private var overflowButtonView: ReaderChromeButton?
     var pillViewsForTesting: [NSView] { pillPool }
 
+    func contextMenu(forPill view: NSView) -> NSMenu? {
+        (view as? TabPillContainerView)?.context?()
+    }
+
     private static let cachedDocSymbol: NSImage? = {
         let img = NSImage(systemSymbolName: "doc.richtext", accessibilityDescription: nil)
         img?.isTemplate = true
@@ -470,6 +476,11 @@ public final class TabBarView: NSView {
         pill.toolTip = title
         pill.setAccessibilityIdentifier("reader.tab.\(index)")
         pill.setAccessibilityLabel(isEdited ? "\(title), modified" : title)
+        let path = currentTabsSnapshot[index].path
+        pill.context = { [weak self] in
+            guard let self, let current = self.manager?.indexOfPath(path) else { return nil }
+            return self.contextMenu(forTab: current)
+        }
         pill.setAccessibilityValue(NSNumber(value: isSelected))
 
         pill.docIcon?.image = isEdited ? Self.cachedEditedSymbol : Self.cachedDocSymbol
@@ -486,9 +497,6 @@ public final class TabBarView: NSView {
         let pill = TabPillContainerView(tabIndex: index, isSelected: isSelected)
         pill.target = self
         pill.action = #selector(tabPillClicked(_:))
-        pill.onRightClick = { [weak self] idx, event, view in
-            self?.presentContextMenu(forTab: idx, with: event, in: view)
-        }
         pill.translatesAutoresizingMaskIntoConstraints = false
 
         let docIcon = NSImageView()
@@ -594,7 +602,7 @@ public final class TabBarView: NSView {
         menu.autoenablesItems = false
         let others = menu.addItem(withTitle: "Close Other Tabs", action: #selector(ctxCloseOthers(_:)), keyEquivalent: "")
         others.target = self
-        others.tag = index
+        others.representedObject = currentTabsSnapshot.indices.contains(index) ? currentTabsSnapshot[index].path : nil
         others.isEnabled = currentTabsSnapshot.count > 1
         let all = menu.addItem(withTitle: "Close All Tabs", action: #selector(ctxCloseAll(_:)), keyEquivalent: "")
         all.target = self
@@ -606,13 +614,13 @@ public final class TabBarView: NSView {
         onCloseAllTabs?()
     }
 
-    private func presentContextMenu(forTab index: Int, with event: NSEvent, in view: NSView) {
-        guard index >= 0, index < currentTabsSnapshot.count else { return }
+    func contextMenu(forTab index: Int) -> NSMenu? {
+        guard currentTabsSnapshot.indices.contains(index) else { return nil }
         let menu = NSMenu(title: "TabActions")
 
         let closeItem = NSMenuItem(title: "Close Tab", action: #selector(ctxCloseTab(_:)), keyEquivalent: "")
         closeItem.target = self
-        closeItem.tag = index
+        closeItem.representedObject = currentTabsSnapshot[index].path
         menu.addItem(closeItem)
 
         menu.autoenablesItems = false
@@ -624,39 +632,31 @@ public final class TabBarView: NSView {
 
         menu.addItem(.separator())
 
-        let copyPath = NSMenuItem(title: "Copy File Path", action: #selector(ctxCopyPath(_:)), keyEquivalent: "")
-        copyPath.target = self
-        copyPath.tag = index
-        menu.addItem(copyPath)
+        let path = currentTabsSnapshot[index].path
+        guard let tab = manager?.tabs.first(where: { $0.path == path }) else { return nil }
+        FileActions.shared.append(to: menu, files: [ReaderFile(tab: tab)], pathTitle: "Copy File Path")
 
         let reveal = NSMenuItem(title: "Reveal in Finder", action: #selector(ctxRevealInFinder(_:)), keyEquivalent: "")
         reveal.target = self
-        reveal.tag = index
+        reveal.representedObject = path
         menu.addItem(reveal)
 
-        NSMenu.popUpContextMenu(menu, with: event, for: view)
+        return menu
     }
 
     @objc private func ctxCloseTab(_ sender: NSMenuItem) {
-        onCloseTab?(sender.tag)
+        guard let path = sender.representedObject as? String, let index = manager?.indexOfPath(path) else { return }
+        onCloseTab?(index)
     }
 
     @objc private func ctxCloseOthers(_ sender: NSMenuItem) {
-        onCloseOtherTabs?(sender.tag)
-    }
-
-    @objc private func ctxCopyPath(_ sender: NSMenuItem) {
-        let idx = sender.tag
-        guard idx >= 0, idx < currentTabsSnapshot.count else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(currentTabsSnapshot[idx].path, forType: .string)
+        guard let path = sender.representedObject as? String, let index = manager?.indexOfPath(path) else { return }
+        onCloseOtherTabs?(index)
     }
 
     @objc private func ctxRevealInFinder(_ sender: NSMenuItem) {
-        let idx = sender.tag
-        guard idx >= 0, idx < currentTabsSnapshot.count else { return }
-        let url = URL(fileURLWithPath: currentTabsSnapshot[idx].path)
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        guard let path = sender.representedObject as? String else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 }
 
@@ -670,7 +670,7 @@ private final class TabPillContainerView: ReaderPressControl {
     weak var docIcon: NSImageView?
     weak var titleLabel: NSTextField?
     weak var closeButton: NSButton?
-    var onRightClick: ((Int, NSEvent, NSView) -> Void)?
+    var context: (() -> NSMenu?)?
 
     init(tabIndex: Int, isSelected: Bool) {
         self.tabIndex = tabIndex
@@ -711,7 +711,17 @@ private final class TabPillContainerView: ReaderPressControl {
         return hit === closeButton ? hit : self
     }
 
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { rightMouseDown(with: event) }
+        else { super.mouseDown(with: event) }
+    }
+
     override func rightMouseDown(with event: NSEvent) {
-        onRightClick?(tabIndex, event, self)
+        if let menu = context?() { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        guard let menu = context?() else { return false }
+        return menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY), in: self)
     }
 }

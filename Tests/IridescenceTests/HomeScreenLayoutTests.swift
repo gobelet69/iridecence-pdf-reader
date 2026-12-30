@@ -43,6 +43,7 @@ final class HomeScreenLayoutTests: XCTestCase {
         window.orderOut(nil)
         defer { window.close() }
 
+        XCTAssertNil(app.loadedPalette)
         let home = try XCTUnwrap(app.homeScreenController)
         XCTAssertEqual(window.toolbarStyle, .unified)
         XCTAssertTrue(home.filterField.isDescendant(of: app.homeRail))
@@ -274,10 +275,17 @@ final class HomeScreenLayoutTests: XCTestCase {
         window.setContentSize(NSSize(width: 1280, height: 720))
         app.switchSidebarToIndex(0)
         try capture(window, named: "reader-thumbnails")
+        let normalHeight = app.pdfView.bounds.height
         app.togglePresentationMode(nil)
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(app.pdfView.bounds.height, normalHeight)
+        XCTAssertEqual(app.tabBarView.bounds.height, TabBarView.barHeight)
+        XCTAssertTrue(app.tabBarView.isHidden)
         XCTAssertTrue(rail.isHidden)
         XCTAssertEqual(window.toolbar?.isVisible, false)
         app.togglePresentationMode(nil)
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(app.pdfView.bounds.height, normalHeight, accuracy: 1)
         XCTAssertTrue(!rail.isHidden)
         XCTAssertEqual(window.toolbar?.isVisible, true)
         homeButton.performClick(nil)
@@ -319,6 +327,11 @@ final class HomeScreenLayoutTests: XCTestCase {
             XCTAssertEqual(rail.convert(header.bounds, from: header).minY, tabBaseline, accuracy: 0.01)
         }
         try capture(window, named: "workspace")
+        XCTAssertNil(app.loadedPalette)
+        let palette = app.commandPaletteController
+        XCTAssertTrue(palette === app.commandPaletteController)
+        XCTAssertEqual(palette.workspaceRootProvider?(), app.workspaceController.rootNode?.path)
+        XCTAssertNotNil(palette.onTriggerAction)
     }
 
     func testSingleDocumentModeReleasesTabsAndRestoresOnlyTheActivePDF() async throws {

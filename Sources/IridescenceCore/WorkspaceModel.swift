@@ -220,6 +220,8 @@ public final class ICloudDownloadManager {
 
     /// Notifies the download manager that the user intentionally opened a different document,
     /// preventing any older in-flight download from unexpectedly replacing the active document on completion.
+    func cancelPendingOpen() { pendingAutoOpenKey = nil }
+
     public func userDidNavigateToDocument(at url: URL) {
         let navKey = ICloudCoordinator.canonicalLogicalKey(for: url)
         if let pending = pendingAutoOpenKey, pending != navKey {
@@ -253,6 +255,8 @@ public final class ICloudDownloadManager {
 
         if autoOpenWhenReady {
             pendingAutoOpenKey = key
+        } else if pendingAutoOpenKey == key {
+            pendingAutoOpenKey = nil
         }
 
         // Deduplicate if already in flight
@@ -301,6 +305,7 @@ public final class ICloudDownloadManager {
             onStateChanged?(session)
             AppLogger.shared.log(.icloud, "Started iCloud download for \(logical.lastPathComponent)")
         } catch {
+            if pendingAutoOpenKey == key { pendingAutoOpenKey = nil }
             session.status = .failed
             session.errorMessage = error.localizedDescription
             sessions[key] = session
@@ -311,6 +316,16 @@ public final class ICloudDownloadManager {
 
         startMonitoringDownload(forKey: key, initialURL: url, logicalURL: logical)
         return session
+    }
+
+    public func cancelDownloadMonitoring(for url: URL) {
+        let key = ICloudCoordinator.canonicalLogicalKey(for: url)
+        monitorTasks[key]?.cancel()
+        monitorTasks.removeValue(forKey: key)
+        sessions.removeValue(forKey: key)
+        if pendingAutoOpenKey == key {
+            pendingAutoOpenKey = nil
+        }
     }
 
     public func isTargetStillActive(for url: URL) -> Bool {
@@ -344,6 +359,7 @@ public final class ICloudDownloadManager {
 
                 let inspected = self.backend.inspectStatus(for: initialURL)
                 if inspected.status == .failed || inspected.status == .unavailable {
+                    if self.pendingAutoOpenKey == key { self.pendingAutoOpenKey = nil }
                     if var current = self.sessions[key] {
                         current.status = inspected.status
                         current.errorMessage = inspected.errorMessage ?? "Unable to download from iCloud Drive."
@@ -371,6 +387,7 @@ public final class ICloudDownloadManager {
 
             if Task.isCancelled { return }
             if var timedOut = self.sessions[key], timedOut.status.isInFlight {
+                if self.pendingAutoOpenKey == key { self.pendingAutoOpenKey = nil }
                 timedOut.status = .failed
                 timedOut.errorMessage = "iCloud download timed out for “\(logicalURL.lastPathComponent)”. Check your network connection and click Retry."
                 self.sessions[key] = timedOut
@@ -453,6 +470,7 @@ public final class WorkspaceNode: NSObject {
         var count = 0
 
         while let entry = readdir(dir) {
+            if Task.isCancelled { return [] }
             let rawName = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
                 ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
             }
@@ -541,6 +559,18 @@ public final class WorkspaceNode: NSObject {
             return lower.hasSuffix(".pdf.icloud")
         }
         return false
+    }
+
+    static func neighbor(of path: String, offset: Int, showHidden: Bool) async -> URL? {
+        let scan = Task.detached(priority: .userInitiated) { () -> URL? in
+            let parent = URL(fileURLWithPath: path).deletingLastPathComponent()
+            let siblings = scanImmediateChildren(at: parent.path, showHiddenFiles: showHidden).filter { !$0.isDirectory }
+            guard offset == 1 || offset == -1,
+                  let index = siblings.firstIndex(where: { $0.logicalPath == path }),
+                  siblings.indices.contains(index + offset) else { return nil }
+            return URL(fileURLWithPath: siblings[index + offset].path)
+        }
+        return await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
     }
 
     public func loadChildrenSynchronously(showHiddenFiles: Bool = SettingsManager.shared.showHiddenFiles) {
