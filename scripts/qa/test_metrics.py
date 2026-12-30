@@ -1,8 +1,30 @@
 import unittest
+from interactive import CHECKS, decision
 from metrics import compare, parse, startup_sample, summarize
 
 
 class Gates(unittest.TestCase):
+    def test_interactive_release_attestation(self):
+        report = dict(commit='abc', dirty=False)
+        complete = dict.fromkeys(CHECKS, 'PASS') | dict(commit='abc')
+        self.assertEqual(decision(report, complete, {}), 'PASS')
+        for change in (dict(commit='other'), dict(finder_drag='FAIL'), dict(voiceover=None)):
+            self.assertEqual(decision(report, complete | change, {}), 'BLOCKED')
+
+    def test_waiver_is_scoped_to_beta_three(self):
+        report = dict(commit='abc', dirty=False)
+        evidence = dict.fromkeys(CHECKS, 'NOT_OBSERVED') | dict(commit='abc', exception='maintainer-approved-beta.3')
+        env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA='abc', APP_VERSION='3.0.0-beta.3',
+                   GITHUB_REPOSITORY='gobelet69/iridecence-pdf-reader', GITHUB_REF='refs/tags/v3.0.0-beta.3',
+                   REQUIRE_SPARKLE_PUBLIC_KEY='1')
+        self.assertEqual(decision(report, evidence, env), 'WAIVED')
+        for key in env:
+            self.assertEqual(decision(report, evidence, env | {key: 'other'}), 'BLOCKED')
+        for key in evidence:
+            self.assertEqual(decision(report, evidence | {key: 'FAIL'}, env), 'BLOCKED')
+        self.assertEqual(decision(report | dict(dirty=True), evidence, env), 'BLOCKED')
+        self.assertEqual(decision(report, {}, env), 'BLOCKED')
+
     def test_slowdown_is_a_failure_even_with_outlier(self):
         self.assertEqual(compare('open_ms', [100, 101, 600], [201, 202, 200])['status'], 'FAIL')
         self.assertEqual(compare('open_ms', [100, 101, 600], [100, 101, 99])['status'], 'WARN')

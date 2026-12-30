@@ -1,12 +1,18 @@
 # Changelog
 
-## [3.0.0-beta.3] - Unreleased
+## [3.0.0-beta.3] - 2026-12-30
 
 - Select multiple PDFs in a workspace with Command-click or Shift-click. Drag files to another app or copy their names, paths or files from the sidebar. File actions are also available on tabs.
 - Copy selected text with page references, copy a PDF region as an image, or copy notes and annotations as Markdown.
 - Rename bookmarks and move between PDFs in sidebar order with Option-Command-Up or Option-Command-Down.
 - Release temporary indexing data when switching folders and skip iCloud PDFs until they are available locally.
 - Load recent files once at startup and create the command palette on first use. Preserve the native indexer, adaptive tab reuse and Index settings from beta 2.
+
+### Known limitations
+
+- CPU time on a synthetic 100-page scanned PDF was higher than in beta 2 on the test Mac. Results varied across runs. This remains under investigation.
+- The maintainer approved release with incomplete interactive testing for this beta only. Finder copy and drag, image paste, keyboard layouts, VoiceOver, appearance, narrow windows, iCloud cancellation, multi-selection, Escape and visible launch still need independent confirmation on this build.
+- The app is ad-hoc signed without Apple notarization. Gatekeeper may block first launch. Sparkle updates are signed. To receive this beta, enable **Receive pre-release updates** in Settings → Updates.
 
 ## [3.0.0-beta.2] - 2026-12-16
 

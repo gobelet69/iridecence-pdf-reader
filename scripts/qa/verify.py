@@ -12,6 +12,7 @@ import tempfile
 import time
 import uuid
 
+from interactive import CHECKS, decision
 from metrics import compare, parse, startup_sample, summarize
 
 BASE = '5efe8dccd6dde042da7452e1a3b28cd5fb58e8b0'
@@ -286,14 +287,16 @@ def matrix():
 def interactive():
     begin('interactive-evidence')
     evidence = json.loads(os.environ.get('READER_INTERACTIVE_REPORT', '{}'))
-    checks = ('finder_copy', 'finder_drag', 'png_paste', 'keyboard_azerty', 'keyboard_qwerty', 'voiceover',
-              'light_dark', 'narrow', 'cloud_cancel', 'multi_select', 'escape', 'visible_launch')
-    if (report['dirty'] or evidence.get('commit') != report['commit'] or
-            not all(evidence.get(key) == 'PASS' for key in checks)):
+    status = decision(report, evidence, os.environ)
+    report['interactive'] = status
+    report['stages'][-1]['status'] = status
+    if status == 'BLOCKED':
         report['status'] = 'BLOCKED'
         raise ValueError('missing interactive evidence for clean commit')
-    report['interactive'] = 'PASS'
-    passed()
+    if status == 'WAIVED':
+        report['interactive_exception'] = evidence['exception']
+        report['unobserved'] = list(CHECKS)
+        print('::warning::Interactive QA waived for beta 3 only. See release notes.', flush=True)
 
 
 print('Local diagnostics', work, flush=True)
